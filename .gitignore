@@ -1,0 +1,18 @@
+# Portable toolchain, downloads and third-party sources (see README > Build)
+/_buildtools/
+
+# Build output
+/android/build/
+/android/*.apk
+/android/*.idsig
+/windows/obj/
+/PhoneCam/*.exe
+/PhoneCam/*.dll
+/PhoneCam/*.apk
+
+# Signing key (build.ps1 creates one when missing)
+*.keystore
+
+# Runtime files
+/PhoneCam/phonecam.log
+/PhoneCam/phonecam.state

@@ -1,0 +1,24 @@
+diff --git a/src/softcam/softcam.cpp b/src/softcam/softcam.cpp
+index 8cea836..01f6855 100644
+--- a/src/softcam/softcam.cpp
++++ b/src/softcam/softcam.cpp
+@@ -7,16 +7,16 @@
+ #include <softcamcore/SenderAPI.h>
+ 
+ 
+-// {AEF3B972-5FA5-4647-9571-358EB472BC9E}
++// {5C1E7A2B-3D4F-4A8E-9B61-7E22D04C913A}
+ DEFINE_GUID(CLSID_DShowSoftcam,
+-0xaef3b972, 0x5fa5, 0x4647, 0x95, 0x71, 0x35, 0x8e, 0xb4, 0x72, 0xbc, 0x9e);
++0x5c1e7a2b, 0x3d4f, 0x4a8e, 0x9b, 0x61, 0x7e, 0x22, 0xd0, 0x4c, 0x91, 0x3a);
+ 
+ 
+ namespace {
+ 
+ // Setup data
+ 
+-const wchar_t FILTER_NAME[] = L"DirectShow Softcam";
++const wchar_t FILTER_NAME[] = L"Phone Camera";
+ const GUID &FILTER_CLASSID = CLSID_DShowSoftcam;
+ 
+ const AMOVIESETUP_MEDIATYPE s_pin_types[] =
