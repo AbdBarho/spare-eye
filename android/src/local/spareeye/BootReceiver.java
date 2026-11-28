@@ -1,4 +1,4 @@
-package local.phonecam;
+package local.spareeye;
 
 import android.content.BroadcastReceiver;
 import android.content.Context;

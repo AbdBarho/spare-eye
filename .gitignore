@@ -6,13 +6,13 @@
 /android/*.apk
 /android/*.idsig
 /windows/obj/
-/PhoneCam/*.exe
-/PhoneCam/*.dll
-/PhoneCam/*.apk
+/SpareEye/*.exe
+/SpareEye/*.dll
+/SpareEye/*.apk
 
 # Signing key (build.ps1 creates one when missing)
 *.keystore
 
 # Runtime files
-/PhoneCam/phonecam.log
-/PhoneCam/phonecam.state
+/SpareEye/spareeye.log
+/SpareEye/spareeye.state

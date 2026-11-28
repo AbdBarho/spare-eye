@@ -1,5 +1,5 @@
 diff --git a/src/softcam/softcam.cpp b/src/softcam/softcam.cpp
-index 8cea836..01f6855 100644
+index 8cea836..37fa6b6 100644
 --- a/src/softcam/softcam.cpp
 +++ b/src/softcam/softcam.cpp
 @@ -7,16 +7,16 @@
@@ -22,3 +22,257 @@ index 8cea836..01f6855 100644
  const GUID &FILTER_CLASSID = CLSID_DShowSoftcam;
  
  const AMOVIESETUP_MEDIATYPE s_pin_types[] =
+@@ -181,3 +181,8 @@ extern "C" bool     scIsConnected(scCamera camera)
+ {
+     return softcam::sender::IsConnected(camera);
+ }
++
++extern "C" void*    scGetConnectionEvent(scCamera camera)
++{
++    return softcam::sender::ConnectionEvent(camera);
++}
+diff --git a/src/softcam/softcam.def b/src/softcam/softcam.def
+index 74f533e..cc65edb 100644
+--- a/src/softcam/softcam.def
++++ b/src/softcam/softcam.def
+@@ -9,3 +9,4 @@ EXPORTS
+             scSendFrame
+             scWaitForConnection
+             scIsConnected
++            scGetConnectionEvent
+diff --git a/src/softcam/softcam.h b/src/softcam/softcam.h
+index 0a02be4..094c398 100644
+--- a/src/softcam/softcam.h
++++ b/src/softcam/softcam.h
+@@ -82,4 +82,12 @@ extern "C"
+         the virtual camera. Otherwise, it returns `false`.
+     */
+     bool        SOFTCAM_API scIsConnected(scCamera camera);
++
++    /*
++        This function returns an auto-reset event (a Win32 HANDLE) that is
++        signaled when an application connects to the specified virtual
++        camera, so a sender can wait for it together with its own events.
++        The handle belongs to the camera; do not close it.
++    */
++    void*       SOFTCAM_API scGetConnectionEvent(scCamera camera);
+ }
+diff --git a/src/softcamcore/FrameBuffer.cpp b/src/softcamcore/FrameBuffer.cpp
+index ac6cd04..05b0aff 100644
+--- a/src/softcamcore/FrameBuffer.cpp
++++ b/src/softcamcore/FrameBuffer.cpp
+@@ -7,8 +7,8 @@
+ namespace softcam {
+ 
+ 
+-const char NamedMutexName[] = "DirectShow Softcam/NamedMutex";
+-const char SharedMemoryName[] = "DirectShow Softcam/SharedMemory";
++const char NamedMutexName[] = "SpareEye Softcam/NamedMutex";
++const char SharedMemoryName[] = "SpareEye Softcam/SharedMemory";
+ const uint8_t ProtocolVersion = 2;
+ 
+ 
+@@ -83,6 +83,15 @@ FrameBuffer FrameBuffer::create(
+             {
+                 std::lock_guard<NamedMutex> lock(mutex);
+                 return frame->m_watchdog_receiver_heartbeat;
++            },
++            []
++            {
++                // a receiver's heartbeats started: wake the sender waiting for a connection
++                if (HANDLE e = OpenEventA(EVENT_MODIFY_STATE, FALSE, CONNECT_EVENT_NAME))
++                {
++                    SetEvent(e);
++                    CloseHandle(e);
++                }
+             });
+     }
+     return fb;
+diff --git a/src/softcamcore/FrameBuffer.h b/src/softcamcore/FrameBuffer.h
+index 850ec1b..e33d817 100644
+--- a/src/softcamcore/FrameBuffer.h
++++ b/src/softcamcore/FrameBuffer.h
+@@ -46,6 +46,9 @@ class FrameBuffer
+     static constexpr float WATCHDOG_MONITOR_INTERVAL = 0.02f;
+     static constexpr float WATCHDOG_TIMEOUT = 0.5f;
+ 
++    /// Auto-reset event set when a receiver's heartbeats start (connected() turns true)
++    static constexpr const char* CONNECT_EVENT_NAME = "SpareEye Softcam/Connected";
++
+  private:
+     struct Header;
+ 
+diff --git a/src/softcamcore/SenderAPI.cpp b/src/softcamcore/SenderAPI.cpp
+index 2599b28..db225ac 100644
+--- a/src/softcamcore/SenderAPI.cpp
++++ b/src/softcamcore/SenderAPI.cpp
+@@ -1,6 +1,7 @@
+ #include "SenderAPI.h"
+ 
+ #include <atomic>
++#include <windows.h>
+ 
+ #include "FrameBuffer.h"
+ #include "Misc.h"
+@@ -12,6 +13,7 @@ struct Camera
+ {
+     softcam::FrameBuffer    m_frame_buffer;
+     softcam::Timer          m_timer;
++    HANDLE                  m_connect_event;
+ };
+ 
+ std::atomic<Camera*>    s_camera;
+@@ -26,12 +28,14 @@ CameraHandle    CreateCamera(int width, int height, float framerate)
+ {
+     if (auto fb = FrameBuffer::create(width, height, framerate))
+     {
+-        Camera* camera = new Camera{ fb, Timer() };
++        HANDLE event = CreateEventA(nullptr, FALSE, FALSE, FrameBuffer::CONNECT_EVENT_NAME);
++        Camera* camera = new Camera{ fb, Timer(), event };
+         Camera* expected = nullptr;
+-        if (s_camera.compare_exchange_strong(expected, camera))
++        if (event && s_camera.compare_exchange_strong(expected, camera))
+         {
+             return camera;
+         }
++        if (event) CloseHandle(event);
+         delete camera;
+     }
+     return nullptr;
+@@ -43,6 +47,7 @@ void            DeleteCamera(CameraHandle camera)
+     if (target && s_camera.compare_exchange_strong(target, nullptr))
+     {
+         target->m_frame_buffer.deactivate();
++        CloseHandle(target->m_connect_event);
+         delete target;
+     }
+ }
+@@ -97,20 +102,33 @@ bool            WaitForConnection(CameraHandle camera, float timeout)
+     Camera* target = static_cast<Camera*>(camera);
+     if (target && s_camera.load() == target)
+     {
++        // Sleeps until a receiver signals the connect event instead of polling.
+         Timer timer;
+         while (!target->m_frame_buffer.connected())
+         {
+-            if (0.0f < timeout && timeout <= timer.get())
++            DWORD wait = INFINITE;
++            if (0.0f < timeout)
+             {
+-                return false;
++                float left = timeout - timer.get();
++                if (left <= 0.0f)
++                {
++                    return false;
++                }
++                wait = (DWORD)(left * 1000.0f) + 1;
+             }
+-            Timer::sleep(0.001f);
++            WaitForSingleObject(target->m_connect_event, wait);
+         }
+         return true;
+     }
+     return false;
+ }
+ 
++void*           ConnectionEvent(CameraHandle camera)
++{
++    Camera* target = static_cast<Camera*>(camera);
++    return target && s_camera.load() == target ? target->m_connect_event : nullptr;
++}
++
+ bool            IsConnected(CameraHandle camera)
+ {
+     Camera* target = static_cast<Camera*>(camera);
+diff --git a/src/softcamcore/SenderAPI.h b/src/softcamcore/SenderAPI.h
+index 51484a7..94d879d 100644
+--- a/src/softcamcore/SenderAPI.h
++++ b/src/softcamcore/SenderAPI.h
+@@ -11,6 +11,7 @@ void            DeleteCamera(CameraHandle camera);
+ void            SendFrame(CameraHandle camera, const void* image_bits);
+ bool            WaitForConnection(CameraHandle camera, float timeout = 0.0f);
+ bool            IsConnected(CameraHandle camera);
++void*           ConnectionEvent(CameraHandle camera);
+ 
+ } //namespace sender
+ } //namespace softcam
+diff --git a/src/softcamcore/Watchdog.cpp b/src/softcamcore/Watchdog.cpp
+index 9b43404..f3b712f 100644
+--- a/src/softcamcore/Watchdog.cpp
++++ b/src/softcamcore/Watchdog.cpp
+@@ -2,6 +2,7 @@
+ 
+ #include <thread>
+ #include <atomic>
++#include <windows.h>
+ #include "Misc.h"
+ 
+ 
+@@ -30,7 +31,9 @@ Watchdog Watchdog::createHeartbeat(
+     {
+         while (!quit->load())
+         {
+-            Timer::sleep(interval);
++            // A plain sleep: Timer::sleep's 1 ms multimedia timer would hold the
++            // whole system at 1 ms timer resolution for as long as the camera exists.
++            Sleep((DWORD)(interval * 1000.0f));
+             increment();
+         }
+     });
+@@ -45,7 +48,8 @@ Watchdog Watchdog::createHeartbeat(
+ Watchdog Watchdog::createMonitor(
+                             float                       interval,
+                             float                       timeout,
+-                            std::function<unsigned()>   read)
++                            std::function<unsigned()>   read,
++                            std::function<void()>       on_alive)
+ {
+     struct Monitor
+     {
+@@ -62,23 +66,30 @@ Watchdog Watchdog::createMonitor(
+     auto monitor = std::make_shared<Monitor>();
+     auto ptr = monitor.get();
+ 
+-    monitor->m_thread = std::thread([ptr, interval, timeout, read]
++    monitor->m_thread = std::thread([ptr, interval, timeout, read, on_alive]
+     {
+         unsigned last_value = read();
++        bool reported = false; // on_alive was called for the current run of heartbeats
+         Timer timer;
+         while (!ptr->m_quit.load())
+         {
+-            Timer::sleep(interval);
++            Sleep((DWORD)(interval * 1000.0f));
+             unsigned value = read();
+             if (last_value != value)
+             {
+                 last_value = value;
+                 ptr->m_alive = true;
+                 timer.reset();
++                if (!reported && on_alive)
++                {
++                    on_alive(); // after m_alive is set, so the callee sees it alive
++                }
++                reported = true;
+             }
+             if (timeout < timer.get())
+             {
+                 ptr->m_alive = false;
++                reported = false;
+             }
+         }
+     });
+diff --git a/src/softcamcore/Watchdog.h b/src/softcamcore/Watchdog.h
+index a799d57..ebcb3ec 100644
+--- a/src/softcamcore/Watchdog.h
++++ b/src/softcamcore/Watchdog.h
+@@ -16,7 +16,8 @@ class Watchdog
+     static Watchdog     createMonitor(
+                             float                       interval,
+                             float                       timeout,
+-                            std::function<unsigned()>   read);
++                            std::function<unsigned()>   read,
++                            std::function<void()>       on_alive = {});
+ 
+     void    stop();
+     bool    alive() const;

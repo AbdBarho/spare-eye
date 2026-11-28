@@ -1,6 +1,6 @@
-# PhoneCam
+# SpareEye
 
-Uses a Sony Xperia X Compact as a USB webcam and microphone for this PC. Everything is set from the PhoneCam app on the phone; the PC side runs hidden in the tray.
+Uses a Sony Xperia X Compact as a USB webcam and microphone for this PC. Everything is set from the SpareEye app on the phone; the PC side runs hidden in the tray.
 
 | Windows device | Name |
 |---|---|
@@ -12,22 +12,24 @@ The phone name is the phone's Bluetooth name (Settings > Bluetooth > Rename this
 ## Use
 
 1. Keep the phone plugged into the PC by USB. It can stay locked with the screen off.
-2. Keep `PhoneCam\phonecam.exe` running on the PC. It has no window, only a tray icon. To start it with Windows, tick **Start with Windows** in the tray menu.
+2. Keep `SpareEye\spareeye.exe` running on the PC. It has no window, only a tray icon. To start it with Windows, tick **Start with Windows** in the tray menu.
 3. In any app (Discord, Zoom, OBS, Teams, browsers), choose **Xperia X Compact Camera** as the camera and **Xperia X Compact Mic** as the microphone.
 
-The phone camera and mic run only while an app on the PC uses them. The picture appears about 3 s after an app opens the webcam; sound about 0.25 s after an app starts recording from the mic.
+The phone camera and mic run only while an app on the PC uses them. The picture appears about 1 s after an app opens the webcam; sound about 0.25 s after an app starts recording from the mic.
 
 ## Phone app
 
-Tap **PhoneCam** on the phone to open it.
+Tap **SpareEye** on the phone to open it.
 
-- **Preview**: shows the picture exactly as the PC receives it, including rotation and mirror. Opening the app restarts the camera, so a PC stream pauses for about a second.
+- **Preview**: shows the picture as the PC receives it, including rotation and mirror, at up to 1280 pixels wide. Opening or closing the app changes the camera's outputs, which briefly interrupts a running PC stream.
 - **Status**: PC connection, camera, microphone, battery and charge limit.
 - **Camera**: on/off, lens (back/front), rotation (0°/90°/180°/270°), mirror, resolution and frame rate. The resolution and frame-rate lists are read from the selected camera and the phone's video encoder (back: up to 3840×2160, front: up to 1920×1080; both 30 fps max). Bitrate scales with resolution and frame rate (8 Mbit/s at 1080p30). Above 1080p the PC decodes with two threads, adding one frame (~33 ms) of delay.
 - **Microphone**: on/off, mode (Standard, Raw = less processing, Camcorder).
 - **Battery**: charge limit on/off and where charging stops (60/70/80 %). Charging resumes 10 % below the limit.
 
-Settings take effect immediately and are kept across restarts. Rotation 90°/270° makes the webcam portrait (1080×1920). When rotation switches between landscape and portrait, or the resolution changes, apps on the PC must reopen the camera.
+Settings take effect immediately and are kept across restarts. A camera setting change restarts a running PC stream (about 1 s). Rotation 90°/270° makes the webcam portrait (1080×1920). When rotation switches between landscape and portrait, or the resolution changes, apps on the PC must reopen the camera.
+
+If another phone app takes the camera, SpareEye shows the error and uses the camera again as soon as it is free.
 
 The phone notification shows the same status, including the battery limit.
 
@@ -39,31 +41,33 @@ The phone notification shows the same status, including the battery limit.
 | White camera | Phone connected |
 | Red dot | Camera or mic streaming |
 
-The tray menu shows the phone, camera and mic status, and has **Start with Windows**, **Open log** and **Quit**. The log is `PhoneCam\phonecam.log`.
+The tray menu shows the phone, camera and mic status, and has **Start with Windows**, **Open log** and **Quit**. The log is `SpareEye\spareeye.log`; it names the apps that open the mic.
 
 ## How it works
 
 ```
-Phone (PhoneCam app)                             PC (phonecam.exe)
+Phone (SpareEye app)                             PC (spareeye.exe)
  settings ------------------> TCP 27185 ─┐
  camera -> H.264 encoder ---> TCP 27183 ─┼─ USB (adb forward) ─┬─> ffmpeg decode + rotate -> softcam.dll -> webcam
  mic -> PCM 48 kHz mono ----> TCP 27184 ─┘                     └─> WASAPI -> VB-Cable "CABLE Input" -> mic
 ```
 
-- The phone app listens on `127.0.0.1` ports 27183 (video), 27184 (audio) and 27185 (control). `phonecam.exe` runs `adb forward` for all three and reconnects on its own when the phone or app restarts.
-- Control: the phone sends `settings camon=1 micon=1 cam=0 w=1920 h=1080 rotate=0 mirror=0 name=Xperia+X+Compact` when the PC connects and after every change.
-- Video: the PC sends one line, then receives raw H.264 (Annex B, Baseline, no B-frames). A `k` byte from the PC requests a keyframe. Rotation and mirror are applied on the PC by ffmpeg.
-- Audio: the PC sends one line, then receives PCM s16le, mono, 48 kHz in 10 ms chunks. The PC keeps a 20 ms buffer. The PC connects only while an app records from the mic: Windows reports each recording app as an active audio session on VB-Cable's recording endpoint, and the log names the apps.
-- The webcam is [softcam](https://github.com/tshino/softcam) (MIT) with its own CLSID `{5C1E7A2B-3D4F-4A8E-9B61-7E22D04C913A}`; it registers as `Phone Camera` until the phone's name is applied.
-- Renaming: `phonecam.exe --apply-names "<name>"` (run elevated) sets the webcam's `FriendlyName` under `HKLM\SOFTWARE\Classes\CLSID\{860BB310-5D01-11D0-BD3B-00A0C911CE86}\Instance` and the name of VB-Cable's recording endpoint (`CABLE Output` by default).
-- `PhoneCam\phonecam.state` remembers the webcam's shape for when the phone is not connected.
+- The phone app listens on `127.0.0.1` ports 27183 (video), 27184 (audio) and 27185 (control). `spareeye.exe` runs `adb forward` for all three, starts the app's service, and reconnects on its own when the phone or app restarts.
+- Control: the phone sends a line like `settings camon=1 cam=0 rotate=0 mirror=0 w=1920 h=1080 fps=30 micon=1 micmode=standard chargelimit=1 chargestop=60 camerr= name=Xperia%20X%20Compact` when the PC connects and whenever it changes. `camerr` is set while the phone cannot run the camera; the PC then waits instead of retrying.
+- Video: the phone sends one line describing the stream (`video cam=0 w=1920 h=1080 fps=30 rotate=0 mirror=0`), then raw H.264 (Annex B, Baseline, keyframe first and every 60 s). It closes the connection when any of those values change, and the PC reconnects. Rotation and mirror are applied on the PC by ffmpeg.
+- Audio: the phone sends PCM s16le, mono, 48 kHz in 10 ms chunks. The PC keeps a 20 ms buffer and connects only while an app records from the mic: Windows reports each recording app as an active audio session on VB-Cable's recording endpoint.
+- The phone keeps the camera open while the PC stream or the app preview uses it, and only replaces the capture session when the outputs change.
+- The webcam is [softcam](https://github.com/tshino/softcam) (MIT), patched by `windows\softcam.patch` (see Build). It registers as `Phone Camera` until the phone's name is applied.
+- Renaming: `spareeye.exe --apply-names <url-encoded name>` (run elevated) sets the webcam's `FriendlyName` under `HKLM\SOFTWARE\Classes\CLSID\{860BB310-5D01-11D0-BD3B-00A0C911CE86}\Instance` and the name of VB-Cable's recording endpoint (`CABLE Output` by default).
+- `spareeye.exe --autostart on|off` sets the Start with Windows entry (used by `install.cmd` and `uninstall.cmd`).
+- `SpareEye\spareeye.state` remembers the webcam's shape for when the phone is not connected.
 
 ## Phone
 
 - Sony Xperia X Compact (F5321), Android 6.0.1, rooted with Magisk.
-- The app `local.phonecam` starts at boot as a foreground service.
-- The charge limit writes `/sys/class/power_supply/battery/battery_charging_enabled` with root. USB stays connected while charging is paused. If the app is uninstalled while charging is paused, charging comes back on after a reboot.
-- Install or update: `adb install -r -g PhoneCam\PhoneCam.apk`
+- The app `local.spareeye` starts at boot as a foreground service.
+- The charge limit writes `/sys/class/power_supply/battery/battery_charging_enabled` with root, and reads it back each time so the limit holds if something else changes it. USB stays connected while charging is paused. If the app is uninstalled while charging is paused, charging comes back on after a reboot.
+- Install or update: `adb install -r -g SpareEye\SpareEye.apk`
 
 The phone cannot act as a native USB webcam or mic: its kernel has no UVC gadget, and Windows rejects its USB audio mode (`audio_source`, Code 10). That is why the PC needs softcam and VB-Cable.
 
@@ -71,21 +75,21 @@ The phone cannot act as a native USB webcam or mic: its kernel has no UVC gadget
 
 - Windows 10, 64-bit apps (the webcam DLL is x64 only).
 - VB-Cable: installer in `_buildtools\vbcable\VBCABLE_Setup_x64.exe`.
-- `PhoneCam\install.cmd` registers `softcam.dll` (admin) and turns on Start with Windows.
-- `adb.exe` and `ffmpeg.exe` next to `phonecam.exe` or on `PATH`.
+- `SpareEye\install.cmd` turns on Start with Windows, registers `softcam.dll` (asks for admin rights) and starts SpareEye.
+- `adb.exe` and `ffmpeg.exe` next to `spareeye.exe` or on `PATH`.
 
 ## Remove
 
-1. `PhoneCam\uninstall.cmd` (removes the webcam and the autostart entry)
+1. `SpareEye\uninstall.cmd` (stops SpareEye, removes the autostart entry and the webcam)
 2. Settings > Apps > VB-Audio Virtual Cable > Uninstall
-3. On the phone: uninstall `PhoneCam`
+3. On the phone: uninstall `SpareEye`
 
 ## Build
 
 | Part | Source | Build | Output |
 |---|---|---|---|
-| Phone app | `android\` | `powershell android\build.ps1` | `android\PhoneCam.apk` |
-| PC app | `windows\phonecam.cpp` | `windows\build.cmd` | `PhoneCam\phonecam.exe`, `PhoneCam\softcam.dll` |
+| Phone app | `android\` | `powershell android\build.ps1` | `android\SpareEye.apk` |
+| PC app | `windows\spareeye.cpp` | `windows\build.cmd` | `SpareEye\spareeye.exe`, `SpareEye\softcam.dll` |
 
 Build output, the toolchain and the signing key are not in git (see `.gitignore`).
 
@@ -101,12 +105,20 @@ Build output, the toolchain and the signing key are not in git (see `.gitignore`
 | `_buildtools\src\softcam\` | softcam source | `git clone https://github.com/tshino/softcam`, commit `fa38d89`, then `git apply ..\..\..\windows\softcam.patch` |
 | `_buildtools\vbcable\` | VB-Cable installer | https://vb-audio.com/Cable/ |
 
-Visual Studio 2022 Build Tools (C++ workload) are also needed.
+Visual Studio 2022 Build Tools (C++ workload) are also needed; `build.cmd` finds them with `vswhere`.
+
+The phone app uses Java 8 lambdas: `build.ps1` compiles against `android.jar` plus build-tools' `core-lambda-stubs.jar`, and `d8` desugars them for Android 6.0. APIs newer than Android 6.0 (`java.util.function`, streams) are not available.
 
 ### softcam.dll
 
-`windows\softcam.patch` gives the webcam its own CLSID and the name `Phone Camera`, so it does not clash with other softcam-based apps. Build `_buildtools\src\softcam\softcam.sln` as Release x64 (it outputs to `dist\`); `windows\build.cmd` links against it and copies `dist\bin\x64\softcam.dll`.
+`windows\softcam.patch` changes softcam so that:
+
+- the webcam has its own CLSID and the name `Phone Camera`, and its shared memory and mutex use `SpareEye Softcam/...` names, so it does not clash with other softcam-based apps;
+- `scGetConnectionEvent` returns an event that is signaled when an app opens the webcam, so `spareeye.exe` sleeps instead of polling every millisecond;
+- its watchdog threads use plain sleeps instead of 1 ms multimedia timers, which held the whole system at 1 ms timer resolution.
+
+Build it with `MSBuild _buildtools\src\softcam\src\softcam\softcam.vcxproj /p:Configuration=Release /p:Platform=x64 /p:SolutionDir=<full path of _buildtools\src\softcam>\`. It outputs to `_buildtools\src\softcam\dist\`; `windows\build.cmd` links against it and copies `dist\bin\x64\softcam.dll`.
 
 ### Signing
 
-`build.ps1` signs with `android\signing.keystore` and creates a new one when it is missing. An APK signed with a different key cannot update the installed app: uninstall PhoneCam on the phone first (`adb uninstall local.phonecam`), which resets its settings.
+`build.ps1` signs with `android\signing.keystore` and creates a new one when it is missing. An APK signed with a different key cannot update the installed app: uninstall SpareEye on the phone first (`adb uninstall local.spareeye`), which resets its settings.

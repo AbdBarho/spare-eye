@@ -1,4 +1,4 @@
-# Builds PhoneCam.apk without Gradle, using the portable toolchain in ..\_buildtools.
+# Builds SpareEye.apk without Gradle, using the portable toolchain in ..\_buildtools.
 $ErrorActionPreference = 'Stop'
 $root  = $PSScriptRoot
 $tools = Join-Path $root '..\_buildtools' | Resolve-Path
@@ -9,27 +9,32 @@ $out   = Join-Path $root 'build'
 $env:JAVA_HOME = $jdk.FullName
 $env:PATH = "$($jdk.FullName)\bin;$env:PATH"
 
+# Runs a tool and stops the build when it fails.
+function Exec([string]$tool) {
+    & $tool @args
+    if ($LASTEXITCODE) { throw "$(Split-Path $tool -Leaf) failed" }
+}
+
 Remove-Item $out -Recurse -Force -ErrorAction SilentlyContinue
 New-Item -ItemType Directory "$out\classes", "$out\dex" | Out-Null
 
+# core-lambda-stubs.jar lets javac compile lambdas against the Android 6.0 API; d8 desugars them.
 $sources = Get-ChildItem "$root\src" -Recurse -Filter *.java | ForEach-Object FullName
-& javac -encoding UTF-8 -nowarn -Xlint:-options -source 8 -target 8 -bootclasspath $jar -d "$out\classes" @sources
-if ($LASTEXITCODE) { throw 'javac failed' }
+Exec javac -encoding UTF-8 -nowarn '-Xlint:-options' -source 8 -target 8 `
+    -bootclasspath "$jar;$bt\core-lambda-stubs.jar" -d "$out\classes" @sources
 
 $classes = Get-ChildItem "$out\classes" -Recurse -Filter *.class | ForEach-Object FullName
-& "$bt\d8.bat" --release --min-api 23 --lib $jar --output "$out\dex" @classes
-if ($LASTEXITCODE) { throw 'd8 failed' }
+Exec "$bt\d8.bat" --release --min-api 23 --lib $jar --output "$out\dex" @classes
 
-& "$bt\aapt.exe" package -f -M "$root\AndroidManifest.xml" -I $jar -F "$out\unsigned.apk"
-if ($LASTEXITCODE) { throw 'aapt failed' }
-Push-Location "$out\dex"; & "$bt\aapt.exe" add "$out\unsigned.apk" classes.dex | Out-Null; Pop-Location
+Exec "$bt\aapt.exe" package -f -M "$root\AndroidManifest.xml" -I $jar -F "$out\unsigned.apk"
+Push-Location "$out\dex"
+try { Exec "$bt\aapt.exe" add "$out\unsigned.apk" classes.dex | Out-Null } finally { Pop-Location }
 
-& "$bt\zipalign.exe" -f 4 "$out\unsigned.apk" "$out\aligned.apk"
+Exec "$bt\zipalign.exe" -f 4 "$out\unsigned.apk" "$out\aligned.apk"
 $ks = "$root\signing.keystore"
 if (-not (Test-Path $ks)) {
-    & keytool -genkeypair -keystore $ks -storepass phonecam -keypass phonecam -alias phonecam `
-        -keyalg RSA -keysize 2048 -validity 36500 -dname 'CN=PhoneCam' 2>&1 | Out-Null
+    Exec keytool -genkeypair -keystore $ks -storepass spareeye -keypass spareeye -alias spareeye `
+        -keyalg RSA -keysize 2048 -validity 36500 -dname 'CN=SpareEye'
 }
-& "$bt\apksigner.bat" sign --ks $ks --ks-pass pass:phonecam --out "$root\PhoneCam.apk" "$out\aligned.apk"
-if ($LASTEXITCODE) { throw 'apksigner failed' }
-Write-Output "Built $root\PhoneCam.apk"
+Exec "$bt\apksigner.bat" sign --ks $ks --ks-pass pass:spareeye --out "$root\SpareEye.apk" "$out\aligned.apk"
+Write-Output "Built $root\SpareEye.apk"

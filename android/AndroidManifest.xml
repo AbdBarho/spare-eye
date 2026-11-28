@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="local.phonecam"
+    package="local.spareeye"
     android:versionCode="1"
     android:versionName="1.0">
 
@@ -13,7 +13,7 @@
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
     <application
-        android:label="PhoneCam"
+        android:label="SpareEye"
         android:icon="@android:drawable/ic_menu_camera"
         android:allowBackup="false">
 
