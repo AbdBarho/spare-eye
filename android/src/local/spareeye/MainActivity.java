@@ -19,11 +19,13 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.widget.AdapterView;
 import android.widget.ArrayAdapter;
+import android.widget.Button;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.RadioButton;
 import android.widget.RadioGroup;
 import android.widget.ScrollView;
+import android.widget.SeekBar;
 import android.widget.Spinner;
 import android.widget.Switch;
 import android.widget.TextView;
@@ -44,15 +46,24 @@ public class MainActivity extends Activity implements StreamService.Listener {
     private TextureView preview;
     private TextView previewNote;
     private TextView pcValue, cameraValue, micValue, batteryValue;
-    private Switch cameraSwitch, mirrorSwitch, micSwitch, limitSwitch;
-    private RadioGroup lensGroup, rotationGroup, fpsGroup, micModeGroup, limitGroup;
+    private Switch cameraSwitch, mirrorSwitch, aeSwitch, awbSwitch, micSwitch, limitSwitch;
+    private RadioGroup lensGroup, rotationGroup, fpsGroup, focusGroup, micModeGroup, limitGroup;
     private Spinner sizeSpinner;
+    private SeekBar zoomBar, distanceBar;
+    private TextView zoomValue, distanceValue;
     private List<StreamService.Mode> modes = new ArrayList<>();
     private final List<View> cameraControls = new ArrayList<>();
+    private final List<View> zoomControls = new ArrayList<>();
+    private final List<View> focusControls = new ArrayList<>();
+    private final List<View> refocusControls = new ArrayList<>();
+    private final List<View> distanceControls = new ArrayList<>();
+    private final List<View> aeControls = new ArrayList<>();
+    private final List<View> awbControls = new ArrayList<>();
     private final List<View> micControls = new ArrayList<>();
     private final List<View> limitControls = new ArrayList<>();
 
     private static final int[] ROTATIONS = {0, 90, 180, 270};
+    private static final String[] FOCUS_MODES = {"auto", "lock", "manual"};
     private static final String[] MIC_MODES = {"standard", "raw", "camcorder"};
     private static final int[] LIMITS = {60, 70, 80};
 
@@ -129,6 +140,22 @@ public class MainActivity extends Activity implements StreamService.Listener {
         bindModes(s);
         setEnabled(cameraControls, s.cameraOn);
 
+        StreamService.CameraFacts f = service.facts(s.camera);
+        checkIndex(focusGroup, Math.max(0, Arrays.asList(FOCUS_MODES).indexOf(s.focus)));
+        if (StreamService.zoomFor(f.maxZoom, zoomBar.getProgress()) != s.zoom) // several positions share a zoom
+            zoomBar.setProgress(StreamService.zoomPos(f.maxZoom, s.zoom));
+        zoomValue.setText(StreamService.zoomText(s.zoom));
+        distanceBar.setProgress(s.focusPos);
+        distanceValue.setText(StreamService.distanceText(f, s.focusPos));
+        setEnabled(zoomControls, s.cameraOn && f.maxZoom > 10);
+        aeSwitch.setChecked(s.aeLock);
+        awbSwitch.setChecked(s.awbLock);
+        setEnabled(focusControls, s.cameraOn && f.autoFocus);
+        setEnabled(refocusControls, s.cameraOn && f.autoFocus && s.focus.equals("lock"));
+        setEnabled(distanceControls, s.cameraOn && f.manualFocus && s.focus.equals("manual"));
+        setEnabled(aeControls, s.cameraOn && f.aeLock);
+        setEnabled(awbControls, s.cameraOn && f.awbLock);
+
         micSwitch.setChecked(s.micOn);
         checkIndex(micModeGroup, Math.max(0, Arrays.asList(MIC_MODES).indexOf(s.micMode)));
         setEnabled(micControls, s.micOn);
@@ -162,7 +189,8 @@ public class MainActivity extends Activity implements StreamService.Listener {
         int w = s.width, h = s.height;
         boolean portrait = s.rotation % 180 != 0;
         float outW = portrait ? h : w, outH = portrait ? w : h;
-        int vh = (int) (vw * Math.min(outH / outW, 1f));
+        // at most 40% of the screen, so the settings below stay in reach
+        int vh = (int) Math.min(vw * Math.min(outH / outW, 1f), getResources().getDisplayMetrics().heightPixels * 0.4f);
         ViewGroup.LayoutParams lp = previewBox.getLayoutParams();
         if (lp.height != vh) {
             lp.height = vh;
@@ -190,11 +218,15 @@ public class MainActivity extends Activity implements StreamService.Listener {
 
     // ---------------------------------------------------------------- UI construction
 
+    /** The preview stays at the top while the settings below it scroll, so every change can be watched. */
     private View buildUi() {
+        LinearLayout screen = new LinearLayout(this);
+        screen.setOrientation(LinearLayout.VERTICAL);
+        screen.setPadding(dp(16), dp(16), dp(16), 0);
         ScrollView scroll = new ScrollView(this);
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setPadding(dp(16), dp(16), dp(16), dp(24));
+        root.setPadding(0, 0, 0, dp(24));
         // keep the screen at the top on open instead of scrolling to the first switch
         root.setFocusableInTouchMode(true);
         root.setDescendantFocusability(ViewGroup.FOCUS_BEFORE_DESCENDANTS);
@@ -236,7 +268,8 @@ public class MainActivity extends Activity implements StreamService.Listener {
         previewBox.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
             if (r - l != or - ol) layoutPreview();
         });
-        root.addView(previewBox, new LinearLayout.LayoutParams(-1, dp(200)));
+        screen.addView(previewBox, new LinearLayout.LayoutParams(-1, dp(200)));
+        screen.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
 
         header(root, "Status");
         pcValue = statusRow(root, "PC");
@@ -257,6 +290,25 @@ public class MainActivity extends Activity implements StreamService.Listener {
         });
         note(root, "Apps on the PC reopen the camera when its shape changes (rotation between landscape and portrait, or resolution).");
 
+        header(root, "Zoom, focus and exposure");
+        zoomValue = new TextView(this);
+        zoomBar = sliderRow(root, "Zoom", zoomValue, zoomControls, (s, p) -> s.zoom = StreamService.zoomFor(
+                service.facts(s.camera).maxZoom, p));
+        focusGroup = choiceRow(root, "Focus", new String[]{"Auto", "Locked", "Manual"}, focusControls,
+                (s, i) -> s.focus = FOCUS_MODES[i]);
+        Button refocus = new Button(this);
+        refocus.setText("Refocus");
+        refocus.setOnClickListener(v -> {
+            if (service != null) service.refocus();
+        });
+        root.addView(refocus, new LinearLayout.LayoutParams(-2, -2));
+        refocusControls.add(refocus);
+        distanceValue = new TextView(this);
+        distanceBar = sliderRow(root, "Focus distance", distanceValue, distanceControls, (s, p) -> s.focusPos = p);
+        aeSwitch = switchRow(root, "Exposure lock", aeControls, (s, on) -> s.aeLock = on);
+        awbSwitch = switchRow(root, "White balance lock", awbControls, (s, on) -> s.awbLock = on);
+        note(root, "Locked focus, exposure and white balance are set when the camera starts, then held.");
+
         header(root, "Microphone");
         micSwitch = switchRow(root, "Microphone", null, (s, on) -> s.micOn = on);
         micModeGroup = choiceRow(root, "Mode", new String[]{"Standard", "Raw", "Camcorder"}, micControls,
@@ -267,7 +319,7 @@ public class MainActivity extends Activity implements StreamService.Listener {
         limitGroup = choiceRow(root, "Stop at", new String[]{"60%", "70%", "80%"}, limitControls,
                 (s, i) -> s.chargeStop = LIMITS[i]);
         note(root, "Charging resumes 10% below the limit.");
-        return scroll;
+        return screen;
     }
 
     /** Fills resolution and frame-rate choices from what the selected camera supports. */
@@ -391,6 +443,36 @@ public class MainActivity extends Activity implements StreamService.Listener {
         return sp;
     }
 
+    /** A label above a 0-100 slider, with `value` (the setting as text, kept current by onChanged) on its right. */
+    private SeekBar sliderRow(LinearLayout root, String label, TextView value, List<View> group, Pick setter) {
+        LinearLayout bar = new LinearLayout(this);
+        bar.setGravity(Gravity.CENTER_VERTICAL);
+        SeekBar sb = new SeekBar(this);
+        sb.setMax(100);
+        sb.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override
+            public void onProgressChanged(SeekBar b, int p, boolean fromUser) {
+                if (fromUser) change(s -> setter.set(s, p));
+            }
+
+            @Override
+            public void onStartTrackingTouch(SeekBar b) {
+            }
+
+            @Override
+            public void onStopTrackingTouch(SeekBar b) {
+            }
+        });
+        value.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+        value.setGravity(Gravity.END);
+        bar.addView(sb, new LinearLayout.LayoutParams(0, -2, 1));
+        bar.addView(value, new LinearLayout.LayoutParams(dp(64), -2));
+        labeledRow(root, label, bar, group);
+        group.add(sb);
+        group.add(value);
+        return sb;
+    }
+
     /** Replaces a radio group's options, keeping the enable/disable group in sync. */
     private void setOptions(RadioGroup rg, String[] options, List<View> group) {
         boolean same = rg.getChildCount() == options.length;
@@ -415,10 +497,11 @@ public class MainActivity extends Activity implements StreamService.Listener {
         if (i >= 0 && i < g.getChildCount()) g.check(g.getChildAt(i).getId());
     }
 
+    /** Enables or dims views; a view inside another listed view is dimmed by that one only. */
     private static void setEnabled(List<View> views, boolean on) {
         for (View v : views) {
             v.setEnabled(on);
-            v.setAlpha(on ? 1f : 0.4f);
+            v.setAlpha(on || views.contains(v.getParent()) ? 1f : 0.4f);
         }
     }
 

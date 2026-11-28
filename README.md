@@ -1,6 +1,6 @@
 # SpareEye
 
-Uses a Sony Xperia X Compact as a USB webcam and microphone for this PC. Everything is set from the SpareEye app on the phone; the PC side runs hidden in the tray.
+Uses a Sony Xperia X Compact as a USB webcam and microphone for this PC. The settings live on the phone and can be changed in the SpareEye app on the phone or from the tray menu on the PC, which runs hidden in the tray.
 
 | Windows device | Name |
 |---|---|
@@ -21,13 +21,14 @@ The phone camera and mic run only while an app on the PC uses them. The picture 
 
 Tap **SpareEye** on the phone to open it.
 
-- **Preview**: shows the picture as the PC receives it, including rotation and mirror, at up to 1280 pixels wide. Opening or closing the app changes the camera's outputs, which briefly interrupts a running PC stream.
+- **Preview**: shows the picture as the PC receives it, including rotation and mirror, at up to 1280 pixels wide. It stays at the top while the settings below it scroll. Opening or closing the app changes the camera's outputs, which briefly interrupts a running PC stream.
 - **Status**: PC connection, camera, microphone, battery and charge limit.
 - **Camera**: on/off, lens (back/front), rotation (0°/90°/180°/270°), mirror, resolution and frame rate. The resolution and frame-rate lists are read from the selected camera and the phone's video encoder (back: up to 3840×2160, front: up to 1920×1080; both 30 fps max). Bitrate scales with resolution and frame rate (8 Mbit/s at 1080p30). Above 1080p the PC decodes with two threads, adding one frame (~33 ms) of delay.
+- **Zoom, focus and exposure**: zoom 1.0-8.0× (digital, into the centre of the picture; the slider is logarithmic); focus Auto (continuous), Locked or Manual; Refocus; focus distance (Manual); exposure lock; white balance lock. Locked focus, exposure and white balance are set once the camera settles after it starts (at most 2 s), then held until the camera restarts; Refocus scans for focus once and holds it. Manual starts at the distance the lens is at; the distance shown is approximate (the phone reports its focus calibration as approximate). Focus controls need a camera with autofocus (the back camera; the front camera is fixed-focus).
 - **Microphone**: on/off, mode (Standard, Raw = less processing, Camcorder).
 - **Battery**: charge limit on/off and where charging stops (60/70/80 %). Charging resumes 10 % below the limit.
 
-Settings take effect immediately and are kept across restarts. A camera setting change restarts a running PC stream (about 1 s). Rotation 90°/270° makes the webcam portrait (1080×1920). When rotation switches between landscape and portrait, or the resolution changes, apps on the PC must reopen the camera.
+Settings take effect immediately and are kept across restarts. A camera setting change restarts a running PC stream (about 1 s); zoom, focus and exposure changes do not. Rotation 90°/270° makes the webcam portrait (1080×1920). When rotation switches between landscape and portrait, or the resolution changes, apps on the PC must reopen the camera.
 
 If another phone app takes the camera, SpareEye shows the error and uses the camera again as soon as it is free.
 
@@ -41,7 +42,7 @@ The phone notification shows the same status, including the battery limit.
 | White camera | Phone connected |
 | Red dot | Camera or mic streaming |
 
-The tray menu shows the phone, camera and mic status, and has **Start with Windows**, **Open log** and **Quit**. The log is `SpareEye\spareeye.log`; it names the apps that open the mic.
+The tray menu shows the phone, camera and mic status, and has every phone app setting in **Camera**, **Microphone** and **Battery** submenus, laid out as in the phone app, plus **Start with Windows**, **Open log** and **Quit**. **Zoom and focus...** (or choosing Manual focus) opens a small window with zoom and focus distance sliders that stays on top while you watch the picture in your video app; Esc closes it. The log is `SpareEye\spareeye.log`; it names the apps that open the mic and the settings changed from the PC.
 
 ## How it works
 
@@ -53,7 +54,8 @@ Phone (SpareEye app)                             PC (spareeye.exe)
 ```
 
 - The phone app listens on `127.0.0.1` ports 27183 (video), 27184 (audio) and 27185 (control). `spareeye.exe` runs `adb forward` for all three, starts the app's service, and reconnects on its own when the phone or app restarts.
-- Control: the phone sends a line like `settings camon=1 cam=0 rotate=0 mirror=0 w=1920 h=1080 fps=30 micon=1 micmode=standard chargelimit=1 chargestop=60 camerr= name=Xperia%20X%20Compact` when the PC connects and whenever it changes. `camerr` is set while the phone cannot run the camera; the PC then waits instead of retrying.
+- Control: the phone sends a line like `settings camon=1 cam=0 rotate=0 mirror=0 w=1920 h=1080 fps=30 zoom=10 focus=auto focuspos=35 aelock=0 awblock=0 micon=1 micmode=standard chargelimit=1 chargestop=60 camerr= name=Xperia%20X%20Compact modes=1920x1080:10.15.30,1280x720:10.15.30 hasaf=1 hasmf=1 hasaelock=1 hasawblock=1 maxzoom=80 minfocus=8.333333` when the PC connects and whenever it changes. `camerr` is set while the phone cannot run the camera; the PC then waits instead of retrying. `modes` (sizes with their frame rates), the `has...` flags, `maxzoom` and `minfocus` (nearest focus, in diopters) describe the selected camera. `zoom` is in tenths (10 = 1×). `focuspos` runs from 0 (far) to 100 (nearest focus, 12 cm on this phone), squared onto the lens's diopter range so that 0.3-2 m get most of it.
+- The PC changes settings by sending `set key=value ...` (any of the settings keys; invalid values are ignored) and focuses a locked focus again with `refocus`.
 - Video: the phone sends one line describing the stream (`video cam=0 w=1920 h=1080 fps=30 rotate=0 mirror=0`), then raw H.264 (Annex B, Baseline, keyframe first and every 60 s). It closes the connection when any of those values change, and the PC reconnects. Rotation and mirror are applied on the PC by ffmpeg.
 - Audio: the phone sends PCM s16le, mono, 48 kHz in 10 ms chunks. The PC keeps a 20 ms buffer and connects only while an app records from the mic: Windows reports each recording app as an active audio session on VB-Cable's recording endpoint.
 - The phone keeps the camera open while the PC stream or the app preview uses it, and only replaces the capture session when the outputs change.

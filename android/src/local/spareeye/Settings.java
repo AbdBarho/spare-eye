@@ -14,6 +14,11 @@ final class Settings implements Cloneable {
     int width = 1920;          // one of the sizes the camera and encoder support (StreamService.modes)
     int height = 1080;
     int fps = 30;
+    int zoom = 10;             // tenths: 10 = 1x, up to the camera's maximum (StreamService.CameraFacts.maxZoom)
+    String focus = "auto";     // auto | lock | manual
+    int focusPos = 35;         // manual focus: 0 far (infinity) to 100 nearest; see StreamService.diopters
+    boolean aeLock = false;    // exposure, held once it settles
+    boolean awbLock = false;   // white balance, held once it settles
 
     boolean micOn = true;
     String micMode = "standard"; // standard | raw | camcorder
@@ -27,35 +32,55 @@ final class Settings implements Cloneable {
     /** All settings as "key=value" words: the stored form, and the basis for equality. */
     String toLine() {
         return "camon=" + (cameraOn ? 1 : 0) + " cam=" + camera + " rotate=" + rotation + " mirror=" + (mirror ? 1 : 0)
-                + " w=" + width + " h=" + height + " fps=" + fps
+                + " w=" + width + " h=" + height + " fps=" + fps + " zoom=" + zoom
+                + " focus=" + focus + " focuspos=" + focusPos + " aelock=" + (aeLock ? 1 : 0) + " awblock=" + (awbLock ? 1 : 0)
                 + " micon=" + (micOn ? 1 : 0) + " micmode=" + micMode
                 + " chargelimit=" + (chargeLimit ? 1 : 0) + " chargestop=" + chargeStop;
     }
 
     static Settings fromLine(String line) {
+        return new Settings().with(line);
+    }
+
+    /** These settings with the ones named in "key=value" words replaced; invalid values are ignored. */
+    Settings with(String words) {
         Map<String, String> kv = new HashMap<>();
-        for (String word : line.split(" ")) {
+        for (String word : words.split(" ")) {
             int eq = word.indexOf('=');
             if (eq > 0) kv.put(word.substring(0, eq), word.substring(eq + 1));
         }
-        Settings s = new Settings();
-        s.cameraOn = num(kv, "camon", 1) != 0;
-        s.camera = num(kv, "cam", s.camera);
-        s.rotation = num(kv, "rotate", s.rotation);
-        s.mirror = num(kv, "mirror", 0) != 0;
-        s.width = num(kv, "w", s.width);
-        s.height = num(kv, "h", s.height);
-        s.fps = num(kv, "fps", s.fps);
-        s.micOn = num(kv, "micon", 1) != 0;
-        if (kv.containsKey("micmode")) s.micMode = kv.get("micmode");
-        s.chargeLimit = num(kv, "chargelimit", 1) != 0;
-        s.chargeStop = num(kv, "chargestop", s.chargeStop);
+        Settings s = copy();
+        s.cameraOn = num(kv, "camon", cameraOn ? 1 : 0, 0, 1) != 0;
+        s.camera = num(kv, "cam", camera, 0, 9);
+        s.rotation = num(kv, "rotate", rotation, 0, 270);
+        if (s.rotation % 90 != 0) s.rotation = rotation;
+        s.mirror = num(kv, "mirror", mirror ? 1 : 0, 0, 1) != 0;
+        s.width = num(kv, "w", width, 1, 16384);
+        s.height = num(kv, "h", height, 1, 16384);
+        s.fps = num(kv, "fps", fps, 1, 1000);
+        s.zoom = num(kv, "zoom", zoom, 10, 1000);
+        s.focus = pick(kv, "focus", focus, "auto", "lock", "manual");
+        s.focusPos = num(kv, "focuspos", focusPos, 0, 100);
+        s.aeLock = num(kv, "aelock", aeLock ? 1 : 0, 0, 1) != 0;
+        s.awbLock = num(kv, "awblock", awbLock ? 1 : 0, 0, 1) != 0;
+        s.micOn = num(kv, "micon", micOn ? 1 : 0, 0, 1) != 0;
+        s.micMode = pick(kv, "micmode", micMode, "standard", "raw", "camcorder");
+        s.chargeLimit = num(kv, "chargelimit", chargeLimit ? 1 : 0, 0, 1) != 0;
+        s.chargeStop = num(kv, "chargestop", chargeStop, 20, 100);
         return s;
     }
 
-    private static int num(Map<String, String> kv, String key, int def) {
+    private static String pick(Map<String, String> kv, String key, String def, String... allowed) {
+        String v = kv.get(key);
+        for (String a : allowed) if (a.equals(v)) return a;
+        return def;
+    }
+
+    /** The value for `key` if it is a number from `min` to `max`, else `def`. */
+    private static int num(Map<String, String> kv, String key, int def, int min, int max) {
         try {
-            return kv.containsKey(key) ? Integer.parseInt(kv.get(key)) : def;
+            int v = kv.containsKey(key) ? Integer.parseInt(kv.get(key)) : def;
+            return v >= min && v <= max ? v : def;
         } catch (NumberFormatException e) {
             return def;
         }

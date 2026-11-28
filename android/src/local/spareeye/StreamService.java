@@ -8,12 +8,15 @@ import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
+import android.graphics.Rect;
 import android.graphics.SurfaceTexture;
 import android.hardware.camera2.CameraCaptureSession;
 import android.hardware.camera2.CameraCharacteristics;
 import android.hardware.camera2.CameraDevice;
 import android.hardware.camera2.CameraManager;
 import android.hardware.camera2.CaptureRequest;
+import android.hardware.camera2.CaptureResult;
+import android.hardware.camera2.TotalCaptureResult;
 import android.hardware.camera2.params.StreamConfigurationMap;
 import android.media.AudioFormat;
 import android.media.AudioRecord;
@@ -31,6 +34,7 @@ import android.os.HandlerThread;
 import android.os.IBinder;
 import android.os.Looper;
 import android.os.PowerManager;
+import android.os.SystemClock;
 import android.util.Log;
 import android.util.Range;
 import android.util.Size;
@@ -40,6 +44,7 @@ import java.io.BufferedReader;
 import java.io.FileReader;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
@@ -69,7 +74,9 @@ import java.util.concurrent.TimeUnit;
  *   27183 video   - phone sends one "video ..." line describing the stream, then H.264. The phone
  *                   closes the connection when that description changes.
  *   27184 audio   - phone sends PCM.
- *   27185 control - phone sends a "settings ..." line on connect and whenever it changes.
+ *   27185 control - phone sends a "settings ..." line on connect and whenever it changes. The PC
+ *                   sends "set key=value ..." to change settings and "refocus" to focus a locked
+ *                   focus again.
  */
 public class StreamService extends Service {
     static final String TAG = "SpareEye";
@@ -80,6 +87,7 @@ public class StreamService extends Service {
     static final String CHARGE_CONTROL = "/sys/class/power_supply/battery/battery_charging_enabled";
     static final int CHARGE_HYSTERESIS = 10;
     static final int PREVIEW_MAX_WIDTH = 1280;
+    static final long SETTLE_MS = 2000; // a lock is set once the camera settles, or after this long
 
     /** Live state shown in the app and the notification. */
     static final class Status implements Cloneable {
@@ -198,6 +206,10 @@ public class StreamService extends Service {
         synchronized (lock) {
             if (next.equals(settings)) return;
             prev = settings;
+            // Manual focus starts where the lens is, unless the same change sets the distance.
+            float lens = lensDiopters;
+            if (next.focus.equals("manual") && !prev.focus.equals("manual") && next.focusPos == prev.focusPos && lens >= 0)
+                next.focusPos = focusPos(facts(next.camera), lens);
             settings = next;
             videoChanged = !videoLine(prev).equals(videoLine(next));
             if (videoChanged) status.cameraError = null; // try the camera again with the new settings
@@ -208,6 +220,18 @@ public class StreamService extends Service {
         if (prev.chargeLimit != next.chargeLimit || prev.chargeStop != next.chargeStop) applyChargeLimit();
         camHandler.post(this::updateCamera);
         changed();
+    }
+
+    /** With locked focus: scans for focus once and holds it. */
+    void refocus() {
+        camHandler.post(() -> {
+            Session m = session;
+            if (m == null || !m.wantAfLock) return;
+            m.afLocked = true;
+            m.afScan = true;
+            applyControls(m);
+            trigger(m, CaptureRequest.CONTROL_AF_TRIGGER_START);
+        });
     }
 
     // ---------------------------------------------------------------- status
@@ -329,9 +353,11 @@ public class StreamService extends Service {
         updateStatus(() -> status.pcConnections++);
         try {
             sendLine(s, controlLine());
-            InputStream in = s.getInputStream();
-            //noinspection StatementWithEmptyBody
-            while (in.read() >= 0) {
+            BufferedReader in = new BufferedReader(new InputStreamReader(s.getInputStream(), StandardCharsets.UTF_8));
+            String line;
+            while ((line = in.readLine()) != null) {
+                if (line.equals("refocus")) refocus();
+                else if (line.startsWith("set ")) updateSettings(settings().with(line.substring(4)));
             }
         } catch (IOException ignored) {
         } finally {
@@ -341,7 +367,10 @@ public class StreamService extends Service {
         }
     }
 
-    /** Everything the PC follows: the settings, a camera error, and the phone's name. */
+    /**
+     * Everything the PC follows: the settings, a camera error, the phone's name, and what the
+     * selected camera can do (its sizes with their frame rates, and its focus and lock controls).
+     */
     private String controlLine() {
         Settings s;
         String error;
@@ -349,8 +378,17 @@ public class StreamService extends Service {
             s = settings;
             error = status.cameraError;
         }
+        CameraFacts f = facts(s.camera);
+        StringBuilder modes = new StringBuilder();
+        for (Mode m : f.modes) {
+            modes.append(modes.length() == 0 ? "" : ",").append(m.width).append('x').append(m.height);
+            for (int i = 0; i < m.fps.length; i++) modes.append(i == 0 ? ':' : '.').append(m.fps[i]);
+        }
         return "settings " + s.toLine() + " camerr=" + Uri.encode(error == null ? "" : error)
-                + " name=" + Uri.encode(deviceName()) + "\n";
+                + " name=" + Uri.encode(deviceName()) + " modes=" + modes
+                + " hasaf=" + (f.autoFocus ? 1 : 0) + " hasmf=" + (f.manualFocus ? 1 : 0)
+                + " hasaelock=" + (f.aeLock ? 1 : 0) + " hasawblock=" + (f.awbLock ? 1 : 0)
+                + " maxzoom=" + f.maxZoom + " minfocus=" + f.minFocus + "\n";
     }
 
     /** The phone's own name: its Bluetooth name (user-editable), else the device name or model. */
@@ -409,6 +447,12 @@ public class StreamService extends Service {
         boolean front;
         List<Mode> modes = new ArrayList<>(); // largest first
         Size[] previewSizes = new Size[0];
+        boolean autoFocus;     // continuous focus, which can be locked
+        boolean manualFocus;   // the lens can be set to a distance
+        float minFocus;        // nearest focus distance, in diopters (0 = fixed focus)
+        boolean aeLock, awbLock;
+        int maxZoom = 10;      // digital zoom, in tenths
+        Rect sensorArea;       // the sensor's active area, which zoom crops
     }
 
     private final Map<Integer, CameraFacts> factsCache = new HashMap<>();
@@ -429,6 +473,17 @@ public class StreamService extends Service {
                 StreamConfigurationMap map = ch.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP);
                 f.previewSizes = map.getOutputSizes(SurfaceTexture.class);
                 f.modes = readModes(ch, map);
+                Float near = ch.get(CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE);
+                f.minFocus = near == null ? 0 : near;
+                f.autoFocus = f.minFocus > 0 && contains(ch.get(CameraCharacteristics.CONTROL_AF_AVAILABLE_MODES),
+                        CameraCharacteristics.CONTROL_AF_MODE_CONTINUOUS_VIDEO);
+                f.manualFocus = f.minFocus > 0 && contains(ch.get(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES),
+                        CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_MANUAL_SENSOR);
+                f.aeLock = Boolean.TRUE.equals(ch.get(CameraCharacteristics.CONTROL_AE_LOCK_AVAILABLE));
+                f.awbLock = Boolean.TRUE.equals(ch.get(CameraCharacteristics.CONTROL_AWB_LOCK_AVAILABLE));
+                Float zoom = ch.get(CameraCharacteristics.SCALER_AVAILABLE_MAX_DIGITAL_ZOOM);
+                f.sensorArea = ch.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE);
+                if (zoom != null && f.sensorArea != null) f.maxZoom = Math.max(10, (int) (zoom * 10));
                 factsCache.put(cameraIndex, f); // only a complete read is kept
             } catch (Exception e) {
                 Log.e(TAG, "cannot read camera " + cameraIndex, e);
@@ -468,6 +523,48 @@ public class StreamService extends Service {
         return out;
     }
 
+    private static boolean contains(int[] values, int v) {
+        if (values != null) for (int x : values) if (x == v) return true;
+        return false;
+    }
+
+    /**
+     * The lens setting, in diopters, for a manual focus position (0 far to 100 nearest). Squared, so
+     * the usual webcam distances (0.3-2 m) get most of the range: 1 m is about 35 on this phone.
+     */
+    static float diopters(CameraFacts f, int pos) {
+        return f.minFocus * pos * pos / 10000f;
+    }
+
+    /** The focus distance a position stands for, as text: "∞", "1.2 m", "35 cm" (approximate). */
+    static String distanceText(CameraFacts f, int pos) {
+        float d = diopters(f, pos);
+        if (d < 0.05f) return "\u221E";
+        float m = 1 / d;
+        return m >= 1 ? String.format(java.util.Locale.ROOT, "%.1f m", m) : Math.round(m * 100) + " cm";
+    }
+
+    /**
+     * Zoom (in tenths) for a slider position 0-100, and back. Logarithmic, so each step enlarges by
+     * the same factor and the sharp low range is not crowded.
+     */
+    static int zoomFor(int maxZoom, int pos) {
+        return (int) Math.round(10 * Math.pow(maxZoom / 10.0, pos / 100.0));
+    }
+
+    static int zoomPos(int maxZoom, int zoom) {
+        return maxZoom <= 10 ? 0 : (int) Math.round(100 * Math.log(zoom / 10.0) / Math.log(maxZoom / 10.0));
+    }
+
+    static String zoomText(int zoom) {
+        return zoom / 10 + "." + zoom % 10 + "\u00D7";
+    }
+
+    static int focusPos(CameraFacts f, float diopters) {
+        if (f.minFocus <= 0) return 0;
+        return Math.round(100 * (float) Math.sqrt(Math.max(0, Math.min(1, diopters / f.minFocus))));
+    }
+
     private static MediaCodecInfo.VideoCapabilities avcEncoderCapabilities() {
         for (MediaCodecInfo info : new MediaCodecList(MediaCodecList.REGULAR_CODECS).getCodecInfos()) {
             if (!info.isEncoder()) continue;
@@ -485,6 +582,7 @@ public class StreamService extends Service {
     Settings normalized(Settings in) {
         Settings s = in.copy();
         List<Mode> ms = modes(s.camera);
+        s.zoom = Math.min(s.zoom, facts(s.camera).maxZoom);
         if (ms.isEmpty()) return s;
         Mode pick = null;
         long want = (long) s.width * s.height;
@@ -527,14 +625,24 @@ public class StreamService extends Service {
     private Surface encoderSurface, previewSurface;
     private SurfaceTexture previewTexture;
     private Session session;             // the capture session last requested
+    private volatile float lensDiopters = -1; // where the lens is, from the last frame; -1 unknown
 
-    /** One capture session: its outputs, and what to run once it no longer writes to them. */
+    /**
+     * One capture session: its outputs, what to run once it no longer writes to them, and its focus
+     * and lock state. Locks are set once the camera settles after the session starts.
+     */
     private static final class Session {
         final List<Surface> targets;
         final int fps;
         final List<Runnable> onFinished = new ArrayList<>();
         CameraCaptureSession capture;
         boolean finished;
+        CaptureRequest.Builder request;      // the repeating request, once configured
+        String applied = "";                 // the controls it was last sent with
+        boolean wantAfLock, wantAeLock, wantAwbLock;
+        boolean afLocked, aeLocked, awbLocked;
+        boolean afScan;                      // the focus lock comes from a scan (Refocus), in auto mode
+        long settleStart;                    // when the camera began settling for a lock
 
         Session(List<Surface> targets, int fps) {
             this.targets = targets;
@@ -600,7 +708,10 @@ public class StreamService extends Service {
         List<Surface> targets = new ArrayList<>();
         if (encoderSurface != null) targets.add(encoderSurface);
         if (previewSurface != null) targets.add(previewSurface);
-        if (session != null && !session.finished && session.targets.equals(targets) && session.fps == s.fps) return;
+        if (session != null && !session.finished && session.targets.equals(targets) && session.fps == s.fps) {
+            applyControls(session);
+            return;
+        }
         Session old = session;
         session = null;
         if (targets.isEmpty()) { // the encoder is still being set up: keep the camera open, idle
@@ -658,6 +769,7 @@ public class StreamService extends Service {
 
     private void startSession(Settings s, List<Surface> targets) {
         Session mine = new Session(targets, s.fps);
+        mine.settleStart = SystemClock.elapsedRealtime();
         session = mine;
         boolean record = encoderSurface != null;
         if (previewTexture != null) {
@@ -678,8 +790,8 @@ public class StreamService extends Service {
                                 record ? CameraDevice.TEMPLATE_RECORD : CameraDevice.TEMPLATE_PREVIEW);
                         for (Surface t : targets) b.addTarget(t);
                         b.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, Range.create(s.fps, s.fps));
-                        b.set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_VIDEO);
-                        capture.setRepeatingRequest(b.build(), null, camHandler);
+                        mine.request = b;
+                        applyControls(mine);
                     } catch (Exception e) {
                         cameraFailed("Camera could not start", e);
                     }
@@ -699,6 +811,110 @@ public class StreamService extends Service {
         } catch (Exception e) {
             mine.finish();
             cameraFailed("Camera could not start", e);
+        }
+    }
+
+    /** Brings the session's focus and locks to the settings. Locks wait until the camera settles (see onFrame). */
+    private void applyControls(Session m) {
+        if (m.request == null || m.finished) return;
+        Settings s = settings();
+        CameraFacts f = facts(deviceIndex);
+        boolean manual = f.manualFocus && s.focus.equals("manual");
+        boolean afLock = f.autoFocus && s.focus.equals("lock");
+        if (afLock && !m.wantAfLock || s.aeLock && !m.wantAeLock || s.awbLock && !m.wantAwbLock)
+            m.settleStart = SystemClock.elapsedRealtime();
+        // A focus lock holds until cancelled, even across a change of focus mode (seen on this phone).
+        boolean unlock = !afLock && m.afLocked && !manual;
+        if (!afLock) m.afLocked = m.afScan = false;
+        m.wantAfLock = afLock;
+        m.wantAeLock = s.aeLock && f.aeLock;
+        m.wantAwbLock = s.awbLock && f.awbLock;
+        if (!m.wantAeLock) m.aeLocked = false;
+        if (!m.wantAwbLock) m.awbLocked = false;
+
+        int zoom = Math.min(s.zoom, f.maxZoom);
+        String controls = (manual ? "manual " + s.focusPos : !f.autoFocus ? "fixed" : m.afScan ? "scan" : "continuous")
+                + " ae=" + m.aeLocked + " awb=" + m.awbLocked + " zoom=" + zoom;
+        if (!controls.equals(m.applied)) {
+            m.applied = controls;
+            repeat(m, f, manual ? s.focusPos : -1, zoom);
+        }
+        if (unlock) trigger(m, CaptureRequest.CONTROL_AF_TRIGGER_CANCEL);
+    }
+
+    /**
+     * Sends the session's repeating request; `manualPos` is the manual focus position, or -1. Zoom
+     * crops the middle of the sensor (this camera can only zoom into the centre).
+     */
+    private void repeat(Session m, CameraFacts f, int manualPos, int zoom) {
+        CaptureRequest.Builder b = m.request;
+        if (f.sensorArea != null) {
+            int w = f.sensorArea.width() * 10 / zoom, h = f.sensorArea.height() * 10 / zoom;
+            int left = (f.sensorArea.width() - w) / 2, top = (f.sensorArea.height() - h) / 2;
+            b.set(CaptureRequest.SCALER_CROP_REGION, new Rect(left, top, left + w, top + h));
+        }
+        if (manualPos >= 0) {
+            b.set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_OFF);
+            b.set(CaptureRequest.LENS_FOCUS_DISTANCE, diopters(f, manualPos));
+        } else if (f.autoFocus) {
+            b.set(CaptureRequest.CONTROL_AF_MODE, m.afScan
+                    ? CaptureRequest.CONTROL_AF_MODE_AUTO : CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_VIDEO);
+        }
+        b.set(CaptureRequest.CONTROL_AE_LOCK, m.aeLocked);
+        b.set(CaptureRequest.CONTROL_AWB_LOCK, m.awbLocked);
+        try {
+            m.capture.setRepeatingRequest(b.build(), new CameraCaptureSession.CaptureCallback() {
+                @Override
+                public void onCaptureCompleted(CameraCaptureSession c, CaptureRequest r, TotalCaptureResult result) {
+                    onFrame(m, result);
+                }
+            }, camHandler);
+        } catch (Exception e) {
+            Log.e(TAG, "camera controls not applied", e);
+        }
+    }
+
+    /** Follows the lens, and sets each wanted lock once the camera has settled (or SETTLE_MS passed). */
+    private void onFrame(Session m, TotalCaptureResult r) {
+        if (m != session) return;
+        Float lens = r.get(CaptureResult.LENS_FOCUS_DISTANCE);
+        if (lens != null) lensDiopters = lens;
+        boolean late = SystemClock.elapsedRealtime() - m.settleStart > SETTLE_MS;
+        if (m.wantAfLock && !m.afLocked) {
+            Integer st = r.get(CaptureResult.CONTROL_AF_STATE);
+            if (late || st != null && (st == CaptureResult.CONTROL_AF_STATE_PASSIVE_FOCUSED
+                    || st == CaptureResult.CONTROL_AF_STATE_PASSIVE_UNFOCUSED)) {
+                m.afLocked = true;
+                trigger(m, CaptureRequest.CONTROL_AF_TRIGGER_START); // holds the lens where it is
+            }
+        }
+        boolean changed = false;
+        if (m.wantAeLock && !m.aeLocked) {
+            Integer st = r.get(CaptureResult.CONTROL_AE_STATE);
+            changed = m.aeLocked = late || st != null && (st == CaptureResult.CONTROL_AE_STATE_CONVERGED
+                    || st == CaptureResult.CONTROL_AE_STATE_FLASH_REQUIRED); // converged, but dim
+        }
+        if (m.wantAwbLock && !m.awbLocked) {
+            Integer st = r.get(CaptureResult.CONTROL_AWB_STATE);
+            m.awbLocked = late || st != null && st == CaptureResult.CONTROL_AWB_STATE_CONVERGED;
+            changed |= m.awbLocked;
+        }
+        if (changed) applyControls(m);
+    }
+
+    /**
+     * Sends one frame's request with a focus trigger. Start: continuous focus locks where it is; auto
+     * focus scans, then locks. Cancel: continuous focus resumes.
+     */
+    private void trigger(Session m, int trigger) {
+        if (m.request == null || m.finished) return;
+        try {
+            m.request.set(CaptureRequest.CONTROL_AF_TRIGGER, trigger);
+            m.capture.capture(m.request.build(), null, camHandler);
+        } catch (Exception e) {
+            Log.e(TAG, "focus trigger failed", e);
+        } finally {
+            m.request.set(CaptureRequest.CONTROL_AF_TRIGGER, CaptureRequest.CONTROL_AF_TRIGGER_IDLE);
         }
     }
 
