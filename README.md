@@ -91,9 +91,16 @@ The phone cannot act as a native USB webcam or mic: its kernel has no UVC gadget
 | Part | Source | Build | Output |
 |---|---|---|---|
 | Phone app | `android\` | `powershell android\build.ps1` | `android\SpareEye.apk` |
-| PC app | `windows\spareeye.cpp` | `windows\build.cmd` | `SpareEye\spareeye.exe`, `SpareEye\softcam.dll` |
+| PC app, Windows | `core\` and `windows\` | `windows\build.cmd` | `SpareEye\spareeye.exe`, `SpareEye\softcam.dll` |
+| PC app, Linux | `core/` and `linux/` | not written yet (see `linux/README.md`) | |
 
 Build output, the toolchain and the signing key are not in git (see `.gitignore`).
+
+### PC app source
+
+- `core\`: the part shared by every platform (C++17, no OS headers apart from the socket calls in `net.cpp`). It has the phone protocol, the shared state, the control, video and audio workers, the log, and what the tray shows: status texts, icon pixels, the menu as data, and how the zoom and focus sliders behave. `core.h` is what it offers; `platform.h` is what each platform supplies (processes, the virtual webcam and mic, device names).
+- `windows\`: `system.cpp` (processes, wake events, renaming), `webcam.cpp` (softcam), `mic.cpp` (WASAPI, VB-Cable, which apps record), `tray.cpp` (tray icon, menu, zoom and focus window, `wWinMain`).
+- `linux\`: the brief for the Linux version.
 
 ### Toolchain
 
