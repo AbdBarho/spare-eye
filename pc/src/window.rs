@@ -354,6 +354,9 @@ impl App<'_> {
 
             ui.add_space(20.0);
             heading(ui, "Battery", None);
+            if !status.charge_error.is_empty() {
+                ui.colored_label(ui.visuals().error_fg_color, &status.charge_error);
+            }
             grid("battery").show(ui, |ui| {
                 ui.label("Charge limit");
                 phone_switch(ui, "chargelimit", p.charge_limit);

@@ -13,7 +13,7 @@ The phone can't be a native USB webcam or mic (no UVC gadget in its kernel, and 
 
 - The app `local.spareeye` runs as a foreground service, started at boot, listening on `127.0.0.1` ports 27183 (video), 27184 (audio) and 27185 (control).
 - The camera stays open while the PC stream or the app's preview uses it.
-- The charge limit writes `/sys/class/power_supply/battery/battery_charging_enabled` with root (the Xperia X Compact's path) and re-checks it, so the limit holds if something else changes it. If the app is uninstalled while charging is paused, charging resumes after a reboot.
+- The charge limit writes `/sys/class/power_supply/battery/battery_charging_enabled` with root (the Xperia X Compact's path) and re-checks it, so the limit holds if something else changes it. Each write runs `su -c 'id -u && echo N > ...'`: no uid 0 means root was refused, and the switch is read back to confirm it changed. If the app is uninstalled while charging is paused, charging resumes after a reboot.
 
 ## PC
 
@@ -35,10 +35,11 @@ Command-line options:
 The phone sends a `settings` line when the PC connects and whenever something changes:
 
 ```
-settings camon=1 cam=0 rotate=0 mirror=0 w=1920 h=1080 fps=30 zoom=10 focus=auto focuspos=35 aelock=0 awblock=0 micon=1 micmode=standard chargelimit=1 chargestop=60 camerr= name=Xperia%20X%20Compact modes=1920x1080:10.15.30,1280x720:10.15.30 hasaf=1 hasmf=1 hasaelock=1 hasawblock=1 maxzoom=80 minfocus=8.333333
+settings camon=1 cam=0 rotate=0 mirror=0 w=1920 h=1080 fps=30 zoom=10 focus=auto focuspos=35 aelock=0 awblock=0 micon=1 micmode=standard chargelimit=1 chargestop=60 camerr= chargeerr= name=Xperia%20X%20Compact modes=1920x1080:10.15.30,1280x720:10.15.30 hasaf=1 hasmf=1 hasaelock=1 hasawblock=1 maxzoom=80 minfocus=8.333333
 ```
 
 - `camerr`: set while the phone can't run the camera; the PC waits instead of retrying.
+- `chargeerr`: set while the charge limit can't switch charging, with the fix; the PC shows it.
 - `modes`, `has...`, `maxzoom` and `minfocus` (nearest focus, in diopters) describe the selected camera.
 - `zoom` is in tenths (10 = 1×).
 - `focuspos` runs from 0 (far) to 100 (nearest focus), squared onto the lens's diopter range so 0.3-2 m get most of it.

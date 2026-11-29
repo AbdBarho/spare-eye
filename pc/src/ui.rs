@@ -14,6 +14,7 @@ pub struct Status {
     pub streaming: bool,
     pub camera: String,
     pub mic: String,
+    pub charge_error: String, // from the phone, empty while the charge limit works
 }
 
 impl Status {
@@ -44,11 +45,14 @@ impl Status {
         } else {
             "Ready, not in use".into()
         };
-        Status { connected: s.connected, streaming: s.cam_streaming || s.mic_streaming, camera, mic }
+        let charge_error = if s.connected { p.charge_error.clone() } else { String::new() };
+        Status { connected: s.connected, streaming: s.cam_streaming || s.mic_streaming, camera, mic, charge_error }
     }
 
     pub fn tooltip(&self) -> String {
-        format!("SpareEye\nCamera: {}\nMic: {}", self.camera, self.mic)
+        // Windows cuts tooltips at 127 characters, so the charge error gets a short line.
+        let charge = if self.charge_error.is_empty() { "" } else { "\nCharge limit not working" };
+        format!("SpareEye\nCamera: {}\nMic: {}{charge}", self.camera, self.mic)
     }
 }
 
@@ -185,6 +189,11 @@ mod tests {
         assert_eq!((status.camera.as_str(), status.mic.as_str()), ("In use (back, 720x1280)", "Ready, not in use"));
         s.webcam_error = "webcam not registered".into();
         assert_eq!(Status::of(&s).camera, "Error: webcam not registered");
+        s.phone = Settings::parse("settings chargeerr=no%20root");
+        assert_eq!(Status::of(&s).charge_error, "no root");
+        assert!(Status::of(&s).tooltip().ends_with("\nCharge limit not working"));
+        s.connected = false; // a disconnected phone's last error is stale
+        assert_eq!(Status::of(&s).charge_error, "");
     }
 
     #[test]

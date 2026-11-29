@@ -43,8 +43,9 @@ pub struct Settings {
     pub mic_mode: String,
     pub charge_limit: bool,
     pub charge_stop: i32,
-    pub cam_error: String, // why the phone cannot run the camera, if it cannot
-    pub name: String,      // the phone's own name, e.g. "Xperia X Compact"
+    pub cam_error: String,    // why the phone cannot run the camera, if it cannot
+    pub charge_error: String, // why the charge limit is not working, if it is not, with how to fix it
+    pub name: String,         // the phone's own name, e.g. "Xperia X Compact"
     // what the selected camera can do
     pub modes: Vec<Mode>,
     pub has_af: bool,
@@ -75,6 +76,7 @@ impl Default for Settings {
             charge_limit: true,
             charge_stop: 60,
             cam_error: String::new(),
+            charge_error: String::new(),
             name: String::new(),
             modes: Vec::new(),
             has_af: false,
@@ -120,6 +122,7 @@ impl Settings {
             charge_limit: flag("chargelimit", d.charge_limit),
             charge_stop: num("chargestop", d.charge_stop),
             cam_error: url_decode(text("camerr")),
+            charge_error: url_decode(text("chargeerr")),
             name: url_decode(text("name")),
             modes: text("modes").split(',').filter_map(mode).collect(),
             has_af: flag("hasaf", false),
@@ -143,8 +146,11 @@ impl Settings {
     /// The settings worth logging.
     pub fn describe(&self) -> String {
         let on = |b| if b { "on" } else { "off" };
-        let error =
+        let mut error =
             if self.cam_error.is_empty() { String::new() } else { format!(", camera error: {}", self.cam_error) };
+        if !self.charge_error.is_empty() {
+            error += &format!(", charge limit: {}", self.charge_error);
+        }
         format!(
             "camera {}, lens {}, {}x{}, rotate {}, mirror {}, mic {}{error}",
             on(self.cam_on),
@@ -174,7 +180,7 @@ mod tests {
     fn parses_a_settings_line() {
         let s = Settings::parse(
             "settings camon=1 cam=0 rotate=270 mirror=1 w=1922 h=1080 fps=30 zoom=28 focus=manual focuspos=40 \
-             aelock=1 micon=0 micmode=raw chargelimit=0 chargestop=80 camerr=in%20use name=Xperia%20X%20Compact \
+             aelock=1 micon=0 micmode=raw chargelimit=0 chargestop=80 camerr=in%20use chargeerr=no%20root name=Xperia%20X%20Compact \
              modes=1920x1080:10.15.30,1280x720:15.30,bad hasaf=1 maxzoom=80 minfocus=8.333333",
         );
         assert!(
@@ -185,7 +191,8 @@ mod tests {
             (s.zoom, s.focus.as_str(), s.focus_pos, s.mic_mode.as_str(), s.charge_stop),
             (28, "manual", 40, "raw", 80)
         );
-        assert_eq!((s.cam_error.as_str(), s.name.as_str()), ("in use", "Xperia X Compact"));
+        assert_eq!((s.cam_error.as_str(), s.charge_error.as_str()), ("in use", "no root"));
+        assert_eq!(s.name, "Xperia X Compact");
         assert_eq!(s.modes.len(), 2);
         assert_eq!((s.modes[1].width, s.modes[1].height, &s.modes[1].fps), (1280, 720, &vec![15, 30]));
         assert_eq!((s.max_zoom, s.min_focus), (80, 8.333333));

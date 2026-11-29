@@ -26,7 +26,7 @@ On/off and mode: Standard, Raw (less processing) or Camcorder.
 
 ## Battery
 
-Charge limit on/off and where charging stops (60/70/80 %). Charging resumes 10 % below the limit. Needs root.
+Charge limit on/off and where charging stops (60/70/80 %). Charging resumes 10 % below the limit. Needs root: grant SpareEye in Magisk > Superuser, and turn off Magisk > Settings > Reauthenticate after upgrade, which otherwise drops the grant on every SpareEye update. When the limit can't switch charging (no root, or the phone ignores the switch), the Battery section on the phone and in the PC window says why, and the tray tooltip says "Charge limit not working". Opening the phone app tries again, so a fix takes effect without a restart.
 
 ## Phone app
 

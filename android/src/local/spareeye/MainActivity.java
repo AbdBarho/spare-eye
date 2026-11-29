@@ -44,7 +44,7 @@ public class MainActivity extends Activity implements StreamService.Listener {
 
     private FrameLayout previewBox;
     private TextureView preview;
-    private TextView previewNote;
+    private TextView previewNote, chargeWarning;
     private TextView pcValue, cameraValue, micValue, batteryValue;
     private Switch cameraSwitch, mirrorSwitch, aeSwitch, awbSwitch, micSwitch, limitSwitch;
     private RadioGroup lensGroup, rotationGroup, fpsGroup, focusGroup, micModeGroup, limitGroup;
@@ -95,6 +95,12 @@ public class MainActivity extends Activity implements StreamService.Listener {
     }
 
     @Override
+    protected void onResume() {
+        super.onResume();
+        if (service != null) service.applyChargeLimit(); // back from Magisk, say; on first open the connection does it
+    }
+
+    @Override
     protected void onStop() {
         super.onStop();
         if (service != null) {
@@ -112,6 +118,7 @@ public class MainActivity extends Activity implements StreamService.Listener {
             service = ((StreamService.LocalBinder) b).service();
             service.addListener(MainActivity.this);
             if (texture != null) service.attachPreview(texture);
+            service.applyChargeLimit(); // picks up a fix made outside the app, such as granting root in Magisk
             onChanged();
         }
 
@@ -163,6 +170,8 @@ public class MainActivity extends Activity implements StreamService.Listener {
         limitSwitch.setChecked(s.chargeLimit);
         checkIndex(limitGroup, indexOf(LIMITS, s.chargeStop));
         setEnabled(limitControls, s.chargeLimit);
+        chargeWarning.setVisibility(st.chargeError != null ? View.VISIBLE : View.GONE);
+        chargeWarning.setText(st.chargeError);
 
         previewNote.setVisibility(!s.cameraOn || st.cameraError != null ? View.VISIBLE : View.GONE);
         previewNote.setText(StreamService.cameraText(st, s));
@@ -315,6 +324,10 @@ public class MainActivity extends Activity implements StreamService.Listener {
                 (s, i) -> s.micMode = MIC_MODES[i]);
 
         header(root, "Battery");
+        chargeWarning = text("", 15);
+        chargeWarning.setTextColor(getColor(android.R.color.holo_red_dark));
+        chargeWarning.setPadding(0, dp(4), 0, dp(4));
+        root.addView(chargeWarning);
         limitSwitch = switchRow(root, "Charge limit", null, (s, on) -> s.chargeLimit = on);
         limitGroup = choiceRow(root, "Stop at", new String[]{"60%", "70%", "80%"}, limitControls,
                 (s, i) -> s.chargeStop = LIMITS[i]);

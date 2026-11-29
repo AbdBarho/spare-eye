@@ -98,7 +98,7 @@ public class StreamService extends Service {
         int batteryPct = -1;
         boolean plugged;
         Boolean chargingEnabled; // null = unknown
-        boolean chargeControlFailed;
+        String chargeError; // why the charge limit is not working, or null
 
         Status copy() {
             try {
@@ -298,7 +298,7 @@ public class StreamService extends Service {
             b.append("charging");
             if (st.chargeLimit) b.append(", stops at ").append(st.chargeStop).append("%");
         }
-        if (s.chargeControlFailed) b.append(" · limit needs root");
+        if (s.chargeError != null) b.append(" · charge limit not working");
         return b.toString();
     }
 
@@ -373,10 +373,11 @@ public class StreamService extends Service {
      */
     private String controlLine() {
         Settings s;
-        String error;
+        String error, chargeError;
         synchronized (lock) {
             s = settings;
             error = status.cameraError;
+            chargeError = status.chargeError;
         }
         CameraFacts f = facts(s.camera);
         StringBuilder modes = new StringBuilder();
@@ -385,6 +386,7 @@ public class StreamService extends Service {
             for (int i = 0; i < m.fps.length; i++) modes.append(i == 0 ? ':' : '.').append(m.fps[i]);
         }
         return "settings " + s.toLine() + " camerr=" + Uri.encode(error == null ? "" : error)
+                + " chargeerr=" + Uri.encode(chargeError == null ? "" : chargeError)
                 + " name=" + Uri.encode(deviceName()) + " modes=" + modes
                 + " hasaf=" + (f.autoFocus ? 1 : 0) + " hasmf=" + (f.manualFocus ? 1 : 0)
                 + " hasaelock=" + (f.aeLock ? 1 : 0) + " hasawblock=" + (f.awbLock ? 1 : 0)
@@ -1108,8 +1110,12 @@ public class StreamService extends Service {
         }
     };
 
-    /** Switches charging to match the limit. The kernel's switch is read each time, so the limit holds whoever else writes it. */
-    private void applyChargeLimit() {
+    /**
+     * Switches charging to match the limit. The kernel's switch is read each time, so the limit holds whoever
+     * else writes it. Runs on each battery change, settings change and when the app is opened, so a fix (such
+     * as granting root) takes effect without a restart.
+     */
+    void applyChargeLimit() {
         chargeWriter.execute(() -> {
             Settings s;
             int pct;
@@ -1124,10 +1130,13 @@ public class StreamService extends Service {
             else if (pct >= s.chargeStop) want = false;
             else if (pct <= s.chargeStop - CHARGE_HYSTERESIS) want = true;
             else want = current == null || current;
-            boolean ok = (current != null && current == want) || setCharging(want);
+            String error;
+            if (current != null && current == want) error = null;
+            else if (current == null) error = s.chargeLimit ? CHARGE_NO_SWITCH : null; // nothing to switch back on
+            else error = setCharging(want);
             Boolean now = readChargingEnabled();
             updateStatus(() -> {
-                status.chargeControlFailed = !ok;
+                status.chargeError = error;
                 status.chargingEnabled = now;
             });
         });
@@ -1141,15 +1150,40 @@ public class StreamService extends Service {
         }
     }
 
-    private static boolean setCharging(boolean on) {
-        boolean ok = false;
+    static final String CHARGE_NO_ROOT = "Can't switch charging: SpareEye has no root access. Allow it in Magisk > Superuser.";
+    static final String CHARGE_NO_SWITCH = "Can't switch charging: this phone has no " + CHARGE_CONTROL + ".";
+    static final String CHARGE_REJECTED = "Can't switch charging: the phone ignored the change to " + CHARGE_CONTROL + ".";
+
+    /**
+     * Writes the charging switch as root and reads it back. Returns why it did not switch, or null. su prints
+     * the user id first, which tells a refused root request apart from a write the kernel ignored.
+     */
+    private static String setCharging(boolean on) {
+        String uid;
+        StringBuilder out = new StringBuilder();
+        int exit;
         try {
-            Process p = Runtime.getRuntime().exec(new String[]{"su", "-c", "echo " + (on ? 1 : 0) + " > " + CHARGE_CONTROL});
-            ok = p.waitFor() == 0;
-        } catch (Exception e) {
-            Log.e(TAG, "charge control failed", e);
+            Process p = new ProcessBuilder("su", "-c", "id -u && echo " + (on ? 1 : 0) + " > " + CHARGE_CONTROL)
+                    .redirectErrorStream(true)
+                    .start();
+            p.getOutputStream().close();
+            try (BufferedReader r = new BufferedReader(new InputStreamReader(p.getInputStream()))) {
+                uid = r.readLine();
+                for (String line = uid; line != null; line = r.readLine()) out.append(' ').append(line.trim());
+            }
+            exit = p.waitFor();
+        } catch (Exception e) { // no su
+            Log.e(TAG, "charge control: su failed", e);
+            return CHARGE_NO_ROOT;
         }
-        Log.i(TAG, "charging " + (on ? "enabled" : "paused") + (ok ? "" : " FAILED"));
-        return ok;
+        String error;
+        if (uid == null || !uid.trim().equals("0")) error = CHARGE_NO_ROOT;
+        else {
+            Boolean now = readChargingEnabled();
+            error = now == null ? CHARGE_NO_SWITCH : now != on ? CHARGE_REJECTED : null;
+        }
+        Log.i(TAG, "charging " + (on ? "enabled" : "paused")
+                + (error == null ? "" : " FAILED (su exit " + exit + ", output:" + out + "): " + error));
+        return error;
     }
 }

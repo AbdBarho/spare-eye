@@ -6,7 +6,7 @@ The phone streams only while an app on the PC uses the camera or mic. Settings l
 
 ## Requirements
 
-- Phone: Android 6.0 or later, USB debugging on. Root is needed only for the charge limit.
+- Phone: Android 6.0 or later, USB debugging on. Root is needed only for the charge limit (see [docs/settings.md](docs/settings.md#battery)).
 - PC: Windows 10 64-bit, [VB-Cable](https://vb-audio.com/Cable/), and `adb.exe` and `ffmpeg.exe` next to `spareeye.exe` or on `PATH`.
 
 ## Install
