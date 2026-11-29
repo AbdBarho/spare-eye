@@ -1,17 +1,17 @@
 # SpareEye for Linux (Ubuntu): brief
 
-The Linux PC app is not written yet. This brief is for whoever writes it. It should do what the Windows app does: turn the phone into a webcam and a microphone over USB, from a tray icon whose menu holds every phone setting. Read the top-level `README.md` first; it describes the phone app, the protocol and the Windows app.
+The Linux PC app is not written yet. This brief is for whoever writes it. It should do what the Windows app does: turn the phone into a webcam and a microphone over USB, with a window that holds every phone setting and a tray icon. Read the top-level `README.md` first; it describes the phone app, the protocol and the Windows app.
 
 ## What is already done
 
 - The phone app needs no changes: it talks over adb-forwarded TCP ports, which work the same on Linux.
-- `src/phone.rs`, `state.rs`, `control.rs`, `video.rs`, `audio.rs` and `ui.rs` use only the Rust standard library, and the Windows app is built on them. They cover:
+- `src/phone.rs`, `state.rs`, `control.rs`, `video.rs`, `audio.rs`, `ui.rs` and `window.rs` are not tied to an OS, and the Windows app is built on them. They cover:
   - the phone protocol and settings;
   - the control connection: adb setup, reconnecting, commands to the phone;
-  - the video worker: H.264 from the phone through ffmpeg into the webcam, only while an app has the webcam open;
+  - the video worker: H.264 from the phone through ffmpeg into the webcam and the window's preview, only while an app has the webcam open or the window is open;
   - the audio worker: the phone's PCM into the mic, only while an app records;
   - the log, the remembered webcam shape, and when to rename the devices;
-  - the tray's contents: status and tooltip texts (`Status`), the icon as 32×32 ARGB pixels (`icon_pixels`), the whole menu as data (`menu`, `Item`, `Action`), and the zoom and focus sliders' behaviour (`Adjust`).
+  - the window and tray icon (`window.rs`): egui through eframe, and the tray-icon crate. Its `ksni` feature is on, so on Linux the tray speaks D-Bus (StatusNotifierItem) itself, with no GTK.
 
 ## What to write
 
@@ -22,13 +22,11 @@ The Linux PC app is not written yet. This brief is for whoever writes it. It sho
    - `webcam::Camera`: the webcam (see Webcam below).
    - `mic::Mic`: the mic (see Microphone below).
    - `device_names_match`, `rename_devices`, `apply_names`: name the webcam and mic `<phone name> Camera` and `<phone name> Mic`. `--apply-names` matters only if renaming needs root.
-   - `autostart_enabled`, `set_autostart`, `AUTOSTART_LABEL` ("Start at login"): `~/.config/autostart/spareeye.desktop`.
-   - `single_instance` (a lock file), `error_box`, `open_file` (`xdg-open`).
-   - `tray::run` and `tray::state_changed`, as in `src/windows/tray.rs`:
-     - A tray icon built from `ui::icon_pixels`, with `Status::tooltip` as its tooltip.
-     - A menu drawn from `ui::menu`. A chosen item's `Action` is carried out as in `show_menu` in `src/windows/tray.rs`.
-     - A small "Zoom and focus" window with two 0-100 sliders driven by `ui::Adjust`, kept above other windows. Esc closes it.
-     - `state_changed` is called on any thread; it must make the UI thread redraw (e.g. `g_idle_add`).
+   - `autostart_enabled`, `set_autostart(on, option)`, `AUTOSTART_LABEL` ("Start at login"): `~/.config/autostart/spareeye.desktop`, running the program with `option`.
+   - `error_box`, `open_file` (`xdg-open`).
+   - `ui_font`: the desktop's UI font file, or `None` for egui's own font.
+   - `wait_handling_messages`: waits on a `Wake` while no window is open. With ksni the tray needs no message loop, so it only waits.
+   - `allow_foreground`: lets the running copy raise its window when a second copy starts; it can do nothing.
 2. **The data folder**: `main.rs` logs next to the program. On Linux use e.g. `$XDG_STATE_HOME/spareeye`.
 3. **`build.sh`**, the counterpart of `build.cmd`. It should output to a folder like `SpareEye/`.
 4. **An install script**, the counterpart of `SpareEye/install.cmd`: it sets up the virtual webcam and mic and turns on start at login.
@@ -52,8 +50,7 @@ None of these are verified yet. Check each before relying on it.
 - adb is the `adb` package. The phone must be authorised for this PC (USB debugging prompt), and the user must be allowed to access the USB device, through udev rules (e.g. `android-sdk-platform-tools-common`).
 
 ### Tray
-- Ubuntu's GNOME shows tray icons through the AppIndicator extension. AppIndicator icons have no click events and no tooltip, so the menu opens on click, and the status lines at the top of the menu take the tooltip's place.
-- libayatana-appindicator (GTK 3) for the icon and menu, and GTK 3 for the sliders' window.
+- Ubuntu's GNOME shows tray icons through the AppIndicator extension. Its icons may have no click events and no tooltip; the tray menu's **Open SpareEye** item covers that.
 
 ## Behaviour to match
 

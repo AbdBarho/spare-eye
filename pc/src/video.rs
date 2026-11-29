@@ -1,16 +1,18 @@
-//! The phone's camera into the virtual webcam: H.264 from the phone, decoded, rotated and scaled
-//! by ffmpeg. Runs only while an app has the webcam open.
+//! The phone's camera into the virtual webcam and the window's preview: H.264 from the phone,
+//! decoded, rotated and scaled by ffmpeg. Runs only while an app has the webcam open or the window
+//! shows the preview.
 
 use std::io::{self, BufRead, BufReader, Read};
 use std::net::Shutdown;
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::Instant;
 
-use crate::log;
 use crate::os::{self, webcam::Camera};
 use crate::phone::{self, Settings};
 use crate::state::{self, VIDEO_WAKE};
+use crate::{log, window};
 
 fn ffmpeg_args(s: &Settings) -> Vec<String> {
     // rotation and mirror as one transform: transpose with flip, or a flip alone
@@ -61,9 +63,22 @@ enum Session {
     Reshape,
 }
 
-/// Streams the phone's video into the webcam until the app closes the webcam or the phone ends
-/// the stream (it does when the stream's settings change).
-fn session(cam: &Camera, frame: &mut [u8]) -> Session {
+static PREVIEW: AtomicBool = AtomicBool::new(false);
+
+/// Whether the window shows the preview, so the camera streams even if no app uses the webcam.
+pub fn want_preview(on: bool) {
+    if PREVIEW.swap(on, Ordering::Relaxed) != on {
+        VIDEO_WAKE.set();
+    }
+}
+
+fn preview_wanted() -> bool {
+    PREVIEW.load(Ordering::Relaxed)
+}
+
+/// Streams the phone's video into the webcam and the preview until neither is wanted or the phone
+/// ends the stream (it does when the stream's settings change).
+fn session(cam: &Camera, frame: &mut Vec<u8>) -> Session {
     let Some(socket) = phone::connect(phone::VIDEO_PORT) else { return Session::Failed };
     let Ok(reader) = socket.try_clone() else { return Session::Failed };
     let mut phone = BufReader::with_capacity(1 << 16, reader);
@@ -100,15 +115,29 @@ fn session(cam: &Camera, frame: &mut [u8]) -> Session {
     let feeder = thread::spawn(move || io::copy(&mut phone, &mut h264_in));
 
     let mut delivered = false;
+    let mut in_use = false; // an app gets the frames
     let t0 = Instant::now();
     while frames_out.read_exact(frame).is_ok() {
-        cam.send(frame);
         if !delivered {
             delivered = true;
             log!("camera streaming {}x{}, first frame after {} ms", cam.width, cam.height, t0.elapsed().as_millis());
-            state::update(|s| s.cam_streaming = true);
         }
-        if !cam.in_use() {
+        if cam.in_use() != in_use {
+            in_use = !in_use;
+            log!("webcam {}", if in_use { "opened by an application" } else { "closed by all applications" });
+            state::update(|s| s.cam_streaming = in_use);
+            if !in_use {
+                cam.send_black(); // what the next app sees first
+            }
+        }
+        if in_use {
+            cam.send(frame);
+        }
+        let preview = preview_wanted();
+        if preview {
+            window::show_frame(frame, cam.width, cam.height);
+        }
+        if !in_use && !preview {
             break;
         }
     }
@@ -117,12 +146,11 @@ fn session(cam: &Camera, frame: &mut [u8]) -> Session {
     let _ = ffmpeg.kill(); // and its write
     let _ = feeder.join();
     let _ = ffmpeg.wait();
-    if delivered {
+    window::clear_frame();
+    if in_use {
         state::update(|s| s.cam_streaming = false);
-        Session::Ended
-    } else {
-        Session::Failed
     }
+    if delivered { Session::Ended } else { Session::Failed }
 }
 
 pub fn worker() {
@@ -153,12 +181,11 @@ pub fn worker() {
             }
         }
         let cam = cam.as_ref().expect("the webcam was just made");
-        if !want || !cam.in_use() {
+        if !want || !(cam.in_use() || preview_wanted()) {
             cam.wait_for_use(&VIDEO_WAKE); // until an app opens the webcam or the state changes
             failures = 0;
             continue;
         }
-        log!("webcam opened by an application");
         let result = session(cam, &mut frame);
         cam.send_black();
         if let Session::Failed = result {

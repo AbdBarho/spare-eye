@@ -1,4 +1,4 @@
-//! What the workers know, shared with the tray; the log; the tools; the remembered webcam shape.
+//! What the workers know, shared with the window; the log; the tools; the remembered webcam shape.
 
 use std::fs;
 use std::io::Write;
@@ -6,10 +6,10 @@ use std::path::{Path, PathBuf};
 use std::sync::{LazyLock, Mutex, OnceLock};
 use std::time::Duration;
 
-use crate::os::{self, Wake};
+use crate::os::Wake;
 use crate::phone::Settings;
 
-/// Workers publish facts here; the tray describes them.
+/// Workers publish facts here; the window and tray describe them.
 #[derive(Clone, PartialEq, Default)]
 pub struct State {
     pub connected: bool,
@@ -31,7 +31,7 @@ pub fn get() -> State {
     STATE.lock().unwrap().clone()
 }
 
-/// Changes the state. A real change wakes the workers and redraws the tray.
+/// Changes the state. A real change wakes the workers and redraws the window and tray.
 pub fn update<R>(change: impl FnOnce(&mut State) -> R) -> R {
     let (result, changed) = {
         let mut state = STATE.lock().unwrap();
@@ -42,7 +42,7 @@ pub fn update<R>(change: impl FnOnce(&mut State) -> R) -> R {
     if changed {
         VIDEO_WAKE.set();
         AUDIO_WAKE.set();
-        os::tray::state_changed();
+        crate::window::state_changed();
     }
     result
 }

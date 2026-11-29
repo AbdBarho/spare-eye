@@ -1,5 +1,5 @@
 // Windows: links softcam.lib (see README > Build > softcam.dll) and embeds the manifest that
-// selects the themed common controls for the zoom and focus sliders.
+// selects the themed common controls for the error box.
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     if std::env::var("CARGO_CFG_WINDOWS").is_err() {

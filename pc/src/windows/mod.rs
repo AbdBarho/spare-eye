@@ -1,7 +1,6 @@
 //! Windows: wake events, child processes, device naming, autostart and the small system calls.
 
 pub mod mic;
-pub mod tray;
 pub mod webcam;
 
 use std::fs::File;
@@ -13,7 +12,7 @@ use std::process::{Child, Command};
 use std::sync::LazyLock;
 use std::time::Duration;
 
-use windows::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError, HANDLE};
+use windows::Win32::Foundation::{HANDLE, WAIT_OBJECT_0};
 use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx};
 use windows::Win32::System::JobObjects::{
     AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
@@ -21,11 +20,14 @@ use windows::Win32::System::JobObjects::{
 };
 use windows::Win32::System::Pipes::CreatePipe;
 use windows::Win32::System::Threading::{
-    CREATE_NO_WINDOW, CREATE_SUSPENDED, CreateEventW, CreateMutexW, GetExitCodeProcess, INFINITE, ResumeThread,
-    SetEvent, WaitForSingleObject,
+    CREATE_NO_WINDOW, CREATE_SUSPENDED, CreateEventW, GetExitCodeProcess, INFINITE, ResumeThread, SetEvent,
+    WaitForSingleObject,
 };
 use windows::Win32::UI::Shell::{SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW, ShellExecuteExW, ShellExecuteW};
-use windows::Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MessageBoxW, SW_HIDE, SW_SHOWNORMAL};
+use windows::Win32::UI::WindowsAndMessaging::{
+    ASFW_ANY, AllowSetForegroundWindow, DispatchMessageW, MB_ICONERROR, MSG, MessageBoxW, MsgWaitForMultipleObjects,
+    PM_REMOVE, PeekMessageW, QS_ALLINPUT, SW_HIDE, SW_SHOWNORMAL, TranslateMessage,
+};
 use windows::core::{PCWSTR, w};
 use windows_registry::CURRENT_USER;
 
@@ -40,10 +42,29 @@ pub fn error_box(text: &str) {
     unsafe { MessageBoxW(None, PCWSTR(wide(text).as_ptr()), w!("SpareEye"), MB_ICONERROR) };
 }
 
-/// False if SpareEye is already running.
-pub fn single_instance() -> bool {
-    // the mutex lives as long as this process
-    unsafe { CreateMutexW(None, true, w!("Local\\SpareEyeTray")).is_ok() && GetLastError() != ERROR_ALREADY_EXISTS }
+/// Lets the copy of SpareEye already running bring its window to the front.
+pub fn allow_foreground() {
+    let _ = unsafe { AllowSetForegroundWindow(ASFW_ANY) };
+}
+
+/// Waits until `wake` is set, handling this thread's window messages meanwhile: the tray icon's,
+/// while no window runs the message loop.
+pub fn wait_handling_messages(wake: &Wake) {
+    unsafe {
+        while MsgWaitForMultipleObjects(Some(&[wake.0]), false, INFINITE, QS_ALLINPUT) != WAIT_OBJECT_0 {
+            let mut message = MSG::default();
+            while PeekMessageW(&mut message, None, 0, 0, PM_REMOVE).as_bool() {
+                let _ = TranslateMessage(&message);
+                DispatchMessageW(&message);
+            }
+        }
+    }
+}
+
+/// The window's font: Segoe UI, the Windows UI font.
+pub fn ui_font() -> Option<Vec<u8>> {
+    let windows = std::env::var_os("WINDIR")?;
+    std::fs::read(Path::new(&windows).join(r"Fonts\segoeui.ttf")).ok()
 }
 
 pub fn open_file(path: &Path) {
@@ -125,10 +146,15 @@ pub fn autostart_enabled() -> bool {
     CURRENT_USER.open(RUN_KEY).is_ok_and(|key| key.get_string(RUN_VALUE).is_ok())
 }
 
-pub fn set_autostart(on: bool) {
+/// Starts this program with `option` at login, or not.
+pub fn set_autostart(on: bool, option: &str) {
     let Ok(key) = CURRENT_USER.create(RUN_KEY) else { return };
     let exe = std::env::current_exe().unwrap_or_default();
-    let _ = if on { key.set_string(RUN_VALUE, format!("\"{}\"", exe.display())) } else { key.remove_value(RUN_VALUE) };
+    let _ = if on {
+        key.set_string(RUN_VALUE, format!("\"{}\" {option}", exe.display()))
+    } else {
+        key.remove_value(RUN_VALUE)
+    };
 }
 
 // ------------------------------------------------------------------ device names

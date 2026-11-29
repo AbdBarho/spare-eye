@@ -5,27 +5,26 @@ edition = "2024"
 
 [dependencies]
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
+eframe = { version = "0.37", default-features = false, features = ["default_fonts", "glow"] }
 percent-encoding = "2"
+# ksni: the Linux tray speaks D-Bus itself instead of needing GTK
+tray-icon = { version = "0.27", default-features = false, features = ["ksni"] }
 
 [target.'cfg(windows)'.dependencies]
 windows-core = "0.62"
 windows-registry = "0.100"
 windows = { version = "0.62", features = [
     "Win32_Devices_FunctionDiscovery",
-    "Win32_Graphics_Gdi",
     "Win32_Media_Audio",
     "Win32_Networking_WinSock",
     "Win32_Security",
     "Win32_System_Com",
     "Win32_System_Com_StructuredStorage",
     "Win32_System_JobObjects",
-    "Win32_System_LibraryLoader",
     "Win32_System_Pipes",
     "Win32_System_Registry",
     "Win32_System_Threading",
     "Win32_System_Variant",
-    "Win32_UI_Controls",
-    "Win32_UI_Input_KeyboardAndMouse",
     "Win32_UI_Shell",
     "Win32_UI_Shell_PropertiesSystem",
     "Win32_UI_WindowsAndMessaging",
@@ -34,3 +33,11 @@ windows = { version = "0.62", features = [
 [profile.release]
 lto = true
 panic = "abort"
+
+# Debug builds: dependencies optimised once, so the window and preview run smoothly, while this
+# crate recompiles in seconds.
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 3

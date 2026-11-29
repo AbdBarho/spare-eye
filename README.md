@@ -1,6 +1,6 @@
 # SpareEye
 
-Uses a Sony Xperia X Compact as a USB webcam and microphone for this PC. The settings live on the phone and can be changed in the SpareEye app on the phone or from the tray menu on the PC, which runs hidden in the tray.
+Uses a Sony Xperia X Compact as a USB webcam and microphone for this PC. The settings live on the phone and can be changed in the SpareEye app on the phone or in the SpareEye window on the PC, which stays in the tray when closed.
 
 | Windows device | Name |
 |---|---|
@@ -12,10 +12,10 @@ The phone name is the phone's Bluetooth name (Settings > Bluetooth > Rename this
 ## Use
 
 1. Keep the phone plugged into the PC by USB. It can stay locked with the screen off.
-2. Keep `SpareEye\spareeye.exe` running on the PC. It has no window, only a tray icon. To start it with Windows, tick **Start with Windows** in the tray menu.
+2. Keep `SpareEye\spareeye.exe` running on the PC. Closing its window leaves it in the tray; click the tray icon (or start `spareeye.exe` again: it finds the running copy on localhost port 27186) to reopen it. To start it with Windows, turn on **Start with Windows** in the window; it then starts in the tray.
 3. In any app (Discord, Zoom, OBS, Teams, browsers), choose **Xperia X Compact Camera** as the camera and **Xperia X Compact Mic** as the microphone.
 
-The phone camera and mic run only while an app on the PC uses them. The picture appears about 1 s after an app opens the webcam; sound about 0.25 s after an app starts recording from the mic.
+The phone camera and mic run only while an app on the PC uses them; the camera also runs while the PC window is open, for its preview. The picture appears about 1 s after an app opens the webcam; sound about 0.25 s after an app starts recording from the mic.
 
 ## Phone app
 
@@ -34,15 +34,23 @@ If another phone app takes the camera, SpareEye shows the error and uses the cam
 
 The phone notification shows the same status, including the battery limit.
 
-## Tray icon
+## PC window
 
-| Icon | Meaning |
+One screen with every phone app setting:
+
+- **Preview**: the picture as apps receive it (rotation, mirror), up to 1280 pixels wide, with the camera's status under it. The camera streams while the window is open, so the preview works with no app using the webcam.
+- Under the preview: zoom, focus (Auto, Locked, Manual, Refocus), focus distance, exposure and white balance lock.
+- Beside it: **Camera** (on/off, lens, rotation, mirror, resolution, frame rate), **Microphone** (on/off, status, mode), **Battery** (charge limit, stop at), **Start with Windows** and **Open log**.
+
+Closing the window or pressing Esc leaves SpareEye in the tray. The tray menu has **Open SpareEye** and **Quit**; the tooltip shows the camera and mic status.
+
+| Tray icon | Meaning |
 |---|---|
 | Grey camera | Phone not connected |
 | White camera | Phone connected |
 | Red dot | Camera or mic streaming |
 
-The tray menu shows the phone, camera and mic status, and has every phone app setting in **Camera**, **Microphone** and **Battery** submenus, laid out as in the phone app, plus **Start with Windows**, **Open log** and **Quit**. **Zoom and focus...** (or choosing Manual focus) opens a small window with zoom and focus distance sliders that stays on top while you watch the picture in your video app; Esc closes it. The log is `SpareEye\spareeye.log`; it names the apps that open the mic and the settings changed from the PC.
+The log is `SpareEye\spareeye.log`; it names the apps that open the mic and the settings changed from the PC.
 
 ## How it works
 
@@ -100,8 +108,8 @@ Build output, the toolchain and the signing key are not in git (see `.gitignore`
 
 `pc\` is one Rust crate. `cargo test` in `pc\` runs its tests.
 
-- `src\phone.rs`, `state.rs`, `control.rs`, `video.rs`, `audio.rs`, `ui.rs`: the part shared by every OS. It has the phone protocol, the shared state, the control, video and audio workers, the log, and what the tray shows: status texts, icon pixels, the menu as data, and how the zoom and focus sliders behave.
-- `src\windows\`: what Windows supplies. `mod.rs` (child processes, wake events, renaming, autostart), `webcam.rs` (softcam), `mic.rs` (WASAPI, VB-Cable, which apps record), `tray.rs` (tray icon, menu, zoom and focus window).
+- `src\phone.rs`, `state.rs`, `control.rs`, `video.rs`, `audio.rs`, `ui.rs`, `window.rs`: the part shared by every OS. It has the phone protocol, the shared state, the control, video and audio workers, the log, what the window and tray show (`ui.rs`: status texts, icon pixels, how the zoom and focus sliders follow the phone), and the window and tray icon themselves (`window.rs`, egui via eframe, and tray-icon).
+- `src\windows\`: what Windows supplies. `mod.rs` (child processes, wake events, the tray's message wait, renaming, autostart, the UI font), `webcam.rs` (softcam), `mic.rs` (WASAPI, VB-Cable, which apps record).
 - `linux.md`: the brief for the Linux version.
 
 ### Toolchain
