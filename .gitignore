@@ -9,6 +9,7 @@
 /SpareEye/*.exe
 /SpareEye/*.dll
 /SpareEye/*.apk
+/SpareEye/*.txt
 
 # Signing key (build.ps1 creates one when missing)
 *.keystore

@@ -48,4 +48,4 @@ Build it with:
 MSBuild _buildtools\src\softcam\src\softcam\softcam.vcxproj /p:Configuration=Release /p:Platform=x64 /p:SolutionDir=<full path of _buildtools\src\softcam>\
 ```
 
-It outputs to `_buildtools\src\softcam\dist\`; `pc\build.cmd` links against it and copies `dist\bin\x64\softcam.dll`.
+It outputs to `_buildtools\src\softcam\dist\`; `pc\build.cmd` links against it and copies `dist\bin\x64\softcam.dll` to `SpareEye\`, along with `LICENSE` and softcam's MIT license (`pc\softcam-LICENSE.txt`).

@@ -33,3 +33,7 @@ SpareEye stays in the tray. Click the tray icon to open the window with the prev
 - [docs/how-it-works.md](docs/how-it-works.md): architecture and protocol.
 - [docs/build.md](docs/build.md): building from source.
 - [pc/linux.md](pc/linux.md): brief for the Linux version, not written yet.
+
+## License
+
+GPL-3.0-or-later, see [LICENSE](LICENSE). The webcam is built from [softcam](https://github.com/tshino/softcam), MIT, see [pc/softcam-LICENSE.txt](pc/softcam-LICENSE.txt).
