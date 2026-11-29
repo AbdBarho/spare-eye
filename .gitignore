@@ -1,4 +1,4 @@
-# Portable toolchain, downloads and third-party sources (see README > Build)
+# Portable toolchain, downloads and third-party sources (see docs/build.md)
 /_buildtools/
 
 # Build output

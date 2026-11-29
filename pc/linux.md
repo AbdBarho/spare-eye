@@ -1,6 +1,6 @@
 # SpareEye for Linux (Ubuntu): brief
 
-The Linux PC app is not written yet. This brief is for whoever writes it. It should do what the Windows app does: turn the phone into a webcam and a microphone over USB, with a window that holds every phone setting and a tray icon. Read the top-level `README.md` first; it describes the phone app, the protocol and the Windows app.
+The Linux PC app is not written yet. This brief is for whoever writes it. It should do what the Windows app does: turn the phone into a webcam and a microphone over USB, with a window that holds every phone setting and a tray icon. Read the top-level `README.md` and `docs/` first; they describe the phone app, the protocol and the Windows app.
 
 ## What is already done
 
@@ -30,7 +30,7 @@ The Linux PC app is not written yet. This brief is for whoever writes it. It sho
 2. **The data folder**: `main.rs` logs next to the program. On Linux use e.g. `$XDG_STATE_HOME/spareeye`.
 3. **`build.sh`**, the counterpart of `build.cmd`. It should output to a folder like `SpareEye/`.
 4. **An install script**, the counterpart of `SpareEye/install.cmd`: it sets up the virtual webcam and mic and turns on start at login.
-5. **Docs**: add the Linux app to the top-level `README.md` (use, requirements, how it works, build).
+5. **Docs**: add the Linux app to `README.md` (requirements, install, use) and to `docs/how-it-works.md` and `docs/build.md`.
 
 ## Ubuntu parts
 
@@ -61,6 +61,6 @@ None of these are verified yet. Check each before relying on it.
 - React to events, never poll on a timer.
 - Log to `spareeye.log` in the data folder ("Open log" opens it).
 
-## Developing on this PC
+## Developing on Windows
 
-This Windows PC has Ubuntu 24.04 in WSL 2, without Rust installed yet. WSL can compile the crate and run `cargo test`. v4l2loopback, USB access to the phone and the tray need a real Ubuntu machine (or extra WSL setup: usbipd for USB, a custom kernel for v4l2loopback).
+Ubuntu in WSL 2, with Rust installed, can compile the crate and run `cargo test`. v4l2loopback, USB access to the phone and the tray need a real Ubuntu machine (or extra WSL setup: usbipd for USB, a custom kernel for v4l2loopback).

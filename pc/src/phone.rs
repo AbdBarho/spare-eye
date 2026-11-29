@@ -1,4 +1,4 @@
-//! The phone's protocol: its ports and the settings it reports (see README > How it works).
+//! The phone's protocol: its ports and the settings it reports (see docs/how-it-works.md).
 
 use std::collections::HashMap;
 use std::net::{Ipv4Addr, TcpStream};

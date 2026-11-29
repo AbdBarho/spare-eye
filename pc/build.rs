@@ -1,4 +1,4 @@
-// Windows: links softcam.lib (see README > Build > softcam.dll) and embeds the manifest that
+// Windows: links softcam.lib (see docs/build.md > softcam.dll) and embeds the manifest that
 // selects the themed common controls for the error box.
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
