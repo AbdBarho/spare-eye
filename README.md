@@ -59,7 +59,7 @@ Phone (SpareEye app)                             PC (spareeye.exe)
 - Video: the phone sends one line describing the stream (`video cam=0 w=1920 h=1080 fps=30 rotate=0 mirror=0`), then raw H.264 (Annex B, Baseline, keyframe first and every 60 s). It closes the connection when any of those values change, and the PC reconnects. Rotation and mirror are applied on the PC by ffmpeg.
 - Audio: the phone sends PCM s16le, mono, 48 kHz in 10 ms chunks. The PC keeps a 20 ms buffer and connects only while an app records from the mic: Windows reports each recording app as an active audio session on VB-Cable's recording endpoint.
 - The phone keeps the camera open while the PC stream or the app preview uses it, and only replaces the capture session when the outputs change.
-- The webcam is [softcam](https://github.com/tshino/softcam) (MIT), patched by `windows\softcam.patch` (see Build). It registers as `Phone Camera` until the phone's name is applied.
+- The webcam is [softcam](https://github.com/tshino/softcam) (MIT), patched by `pc\softcam.patch` (see Build). It registers as `Phone Camera` until the phone's name is applied.
 - Renaming: `spareeye.exe --apply-names <url-encoded name>` (run elevated) sets the webcam's `FriendlyName` under `HKLM\SOFTWARE\Classes\CLSID\{860BB310-5D01-11D0-BD3B-00A0C911CE86}\Instance` and the name of VB-Cable's recording endpoint (`CABLE Output` by default).
 - `spareeye.exe --autostart on|off` sets the Start with Windows entry (used by `install.cmd` and `uninstall.cmd`).
 - `SpareEye\spareeye.state` remembers the webcam's shape for when the phone is not connected.
@@ -91,16 +91,18 @@ The phone cannot act as a native USB webcam or mic: its kernel has no UVC gadget
 | Part | Source | Build | Output |
 |---|---|---|---|
 | Phone app | `android\` | `powershell android\build.ps1` | `android\SpareEye.apk` |
-| PC app, Windows | `core\` and `windows\` | `windows\build.cmd` | `SpareEye\spareeye.exe`, `SpareEye\softcam.dll` |
-| PC app, Linux | `core/` and `linux/` | not written yet (see `linux/README.md`) | |
+| PC app, Windows | `pc\` | `pc\build.cmd` | `SpareEye\spareeye.exe`, `SpareEye\softcam.dll` |
+| PC app, Linux | `pc/` | not written yet (see `pc/linux.md`) | |
 
 Build output, the toolchain and the signing key are not in git (see `.gitignore`).
 
 ### PC app source
 
-- `core\`: the part shared by every platform (C++17, no OS headers apart from the socket calls in `net.cpp`). It has the phone protocol, the shared state, the control, video and audio workers, the log, and what the tray shows: status texts, icon pixels, the menu as data, and how the zoom and focus sliders behave. `core.h` is what it offers; `platform.h` is what each platform supplies (processes, the virtual webcam and mic, device names).
-- `windows\`: `system.cpp` (processes, wake events, renaming), `webcam.cpp` (softcam), `mic.cpp` (WASAPI, VB-Cable, which apps record), `tray.cpp` (tray icon, menu, zoom and focus window, `wWinMain`).
-- `linux\`: the brief for the Linux version.
+`pc\` is one Rust crate. `cargo test` in `pc\` runs its tests.
+
+- `src\phone.rs`, `state.rs`, `control.rs`, `video.rs`, `audio.rs`, `ui.rs`: the part shared by every OS. It has the phone protocol, the shared state, the control, video and audio workers, the log, and what the tray shows: status texts, icon pixels, the menu as data, and how the zoom and focus sliders behave.
+- `src\windows\`: what Windows supplies. `mod.rs` (child processes, wake events, renaming, autostart), `webcam.rs` (softcam), `mic.rs` (WASAPI, VB-Cable, which apps record), `tray.rs` (tray icon, menu, zoom and focus window).
+- `linux.md`: the brief for the Linux version.
 
 ### Toolchain
 
@@ -111,22 +113,22 @@ Build output, the toolchain and the signing key are not in git (see `.gitignore`
 | `_buildtools\jdk\<any name>\` | JDK 17 | any JDK 17 build, e.g. Microsoft Build of OpenJDK or Adoptium |
 | `_buildtools\sdk\android-14\` | Android build-tools 34 | `https://dl.google.com/android/repository/build-tools_r34-windows.zip` |
 | `_buildtools\sdk\android-6.0\` | Android 6.0 platform (`android.jar`) | `https://dl.google.com/android/repository/platform-23_r03.zip` |
-| `_buildtools\src\softcam\` | softcam source | `git clone https://github.com/tshino/softcam`, commit `fa38d89`, then `git apply ..\..\..\windows\softcam.patch` |
+| `_buildtools\src\softcam\` | softcam source | `git clone https://github.com/tshino/softcam`, commit `fa38d89`, then `git apply ..\..\..\pc\softcam.patch` |
 | `_buildtools\vbcable\` | VB-Cable installer | https://vb-audio.com/Cable/ |
 
-Visual Studio 2022 Build Tools (C++ workload) are also needed; `build.cmd` finds them with `vswhere`.
+Rust (stable, `x86_64-pc-windows-msvc`) and Visual Studio 2022 Build Tools (C++ workload) are also needed: Rust links with them, and they build softcam.
 
 The phone app uses Java 8 lambdas: `build.ps1` compiles against `android.jar` plus build-tools' `core-lambda-stubs.jar`, and `d8` desugars them for Android 6.0. APIs newer than Android 6.0 (`java.util.function`, streams) are not available.
 
 ### softcam.dll
 
-`windows\softcam.patch` changes softcam so that:
+`pc\softcam.patch` changes softcam so that:
 
 - the webcam has its own CLSID and the name `Phone Camera`, and its shared memory and mutex use `SpareEye Softcam/...` names, so it does not clash with other softcam-based apps;
 - `scGetConnectionEvent` returns an event that is signaled when an app opens the webcam, so `spareeye.exe` sleeps instead of polling every millisecond;
 - its watchdog threads use plain sleeps instead of 1 ms multimedia timers, which held the whole system at 1 ms timer resolution.
 
-Build it with `MSBuild _buildtools\src\softcam\src\softcam\softcam.vcxproj /p:Configuration=Release /p:Platform=x64 /p:SolutionDir=<full path of _buildtools\src\softcam>\`. It outputs to `_buildtools\src\softcam\dist\`; `windows\build.cmd` links against it and copies `dist\bin\x64\softcam.dll`.
+Build it with `MSBuild _buildtools\src\softcam\src\softcam\softcam.vcxproj /p:Configuration=Release /p:Platform=x64 /p:SolutionDir=<full path of _buildtools\src\softcam>\`. It outputs to `_buildtools\src\softcam\dist\`; `pc\build.cmd` links against it and copies `dist\bin\x64\softcam.dll`.
 
 ### Signing
 
