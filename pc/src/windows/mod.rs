@@ -14,9 +14,11 @@ use std::time::Duration;
 
 use windows::Win32::Foundation::{HANDLE, WAIT_OBJECT_0};
 use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx};
+use windows::Win32::System::Diagnostics::Debug::{SEM_FAILCRITICALERRORS, SetErrorMode};
 use windows::Win32::System::JobObjects::{
     AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
-    JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation, SetInformationJobObject,
+    JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK, JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation,
+    SetInformationJobObject,
 };
 use windows::Win32::System::Pipes::CreatePipe;
 use windows::Win32::System::Threading::{
@@ -25,8 +27,9 @@ use windows::Win32::System::Threading::{
 };
 use windows::Win32::UI::Shell::{SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW, ShellExecuteExW, ShellExecuteW};
 use windows::Win32::UI::WindowsAndMessaging::{
-    ASFW_ANY, AllowSetForegroundWindow, DispatchMessageW, MB_ICONERROR, MSG, MessageBoxW, MsgWaitForMultipleObjects,
-    PM_REMOVE, PeekMessageW, QS_ALLINPUT, SW_HIDE, SW_SHOWNORMAL, TranslateMessage,
+    ASFW_ANY, AllowSetForegroundWindow, DispatchMessageW, GetSystemMetrics, MB_ICONERROR, MSG, MessageBoxW,
+    MsgWaitForMultipleObjects, PM_REMOVE, PeekMessageW, QS_ALLINPUT, SM_SHUTTINGDOWN, SW_HIDE, SW_SHOWNORMAL,
+    TranslateMessage,
 };
 use windows::core::{PCWSTR, w};
 use windows_registry::CURRENT_USER;
@@ -107,18 +110,26 @@ struct Job(HANDLE);
 unsafe impl Send for Job {}
 unsafe impl Sync for Job {}
 
-// Children are in a job that kills them when this app ends, however it ends.
+// Children are in a job that kills them when this app ends, however it ends. Their own children are not:
+// adb starts its server, and killing that mid-transfer may hang the connection to the phone.
 static JOB: LazyLock<Job> = LazyLock::new(|| unsafe {
     let job = CreateJobObjectW(None, None).expect("a job object");
     let mut limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
-    limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+    limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK;
     let size = size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32;
     let _ = SetInformationJobObject(job, JobObjectExtendedLimitInformation, &raw const limits as _, size);
     Job(job)
 });
 
 /// Starts `command` with no window, as a child that cannot outlive this app.
+///
+/// Not while Windows shuts down: it ends adb first, and a new adb then fails to start, with an error box. One
+/// that slips through fails without the box, as children inherit the error mode.
 pub fn spawn(command: &mut Command) -> io::Result<Child> {
+    if unsafe { GetSystemMetrics(SM_SHUTTINGDOWN) } != 0 {
+        return Err(io::Error::other("Windows is shutting down"));
+    }
+    unsafe { SetErrorMode(SEM_FAILCRITICALERRORS) };
     let child = command.creation_flags((CREATE_NO_WINDOW | CREATE_SUSPENDED).0).spawn()?;
     unsafe {
         let _ = AssignProcessToJobObject(JOB.0, HANDLE(child.as_raw_handle()));

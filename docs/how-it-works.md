@@ -18,6 +18,7 @@ The phone can't be a native USB webcam or mic (no UVC gadget in its kernel, and 
 ## PC on Windows
 
 - `spareeye.exe` runs `adb forward` for the three ports, starts the phone's service, and reconnects when the phone or app restarts.
+- The adb server `spareeye.exe` starts keeps running after it exits: killing the server mid-transfer may hang the connection to the phone.
 - The video connection opens only while an app has the webcam open or the window is open; the audio connection only while an app records from the mic (Windows reports each recording app as an audio session on VB-Cable's endpoint).
 - The webcam is [softcam](https://github.com/tshino/softcam) (MIT, see [softcam-LICENSE.txt](../pc/softcam-LICENSE.txt)), patched (see [build.md](build.md#softcamdll)).
 - `SpareEye\spareeye.state` remembers the webcam's shape for when the phone is not connected.

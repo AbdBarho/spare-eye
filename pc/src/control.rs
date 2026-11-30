@@ -11,6 +11,8 @@ use crate::{log, os, state};
 
 fn adb(args: &[&str]) {
     let mut command = Command::new(state::adb());
+    // not in this app's folder: the adb server keeps the folder it started in open, and outlives this app
+    command.current_dir(std::env::temp_dir());
     command.args(args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
     if let Ok(mut child) = os::spawn(&mut command) {
         let _ = child.wait();
