@@ -19,7 +19,7 @@ The phone streams only while an app on the PC uses the camera or mic. Settings l
 ## Install on Linux
 
 1. Install the phone app: `adb install -r -g SpareEye/SpareEye.apk`
-2. Run `SpareEye/install.sh`. It sets up the webcam (v4l2loopback, asks for sudo), turns on start at login and starts SpareEye.
+2. Run `SpareEye/install.sh`. It sets up the webcam (v4l2loopback, asks for sudo), adds SpareEye to the app menu, turns on start at login and starts SpareEye.
 
 The webcam is a v4l2loopback device: its module options affect other apps that use v4l2loopback, such as OBS, and one app at a time can use it. Apps that take cameras from PipeWire (e.g. GNOME Camera) may not list it.
 

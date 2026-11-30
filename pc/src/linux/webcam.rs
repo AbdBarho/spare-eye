@@ -129,13 +129,18 @@ impl Camera {
         self.send(&self.black);
     }
 
-    /// Some app streams from the webcam.
+    /// Some app streams from the webcam. An app that just started gets a black frame with the
+    /// current time: the repeated one keeps the time it was sent.
     pub fn in_use(&self) -> bool {
+        let was = self.used.get();
         let mut event = Event { kind: 0, _align: 0, count: 0, _rest: [0; 31] };
         while self.ioctl(VIDIOC_DQEVENT, &mut event).is_ok() {
             if event.kind == EVENT_CLIENT_USAGE {
                 self.used.set(event.count != 0);
             }
+        }
+        if self.used.get() && !was {
+            self.send_black();
         }
         self.used.get()
     }
@@ -143,6 +148,7 @@ impl Camera {
     /// Returns when an app opens the webcam, or when `wake` is set.
     pub fn wait_for_use(&self, wake: &Wake) {
         wake.wait_or(Some(self.device.as_raw_fd()), None);
+        self.in_use(); // takes the event, else the next wait returns at once
     }
 }
 

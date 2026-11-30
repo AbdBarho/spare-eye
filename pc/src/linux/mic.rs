@@ -17,12 +17,13 @@ use crate::phone::AUDIO_RATE;
 use crate::state::AUDIO_WAKE;
 use crate::{audio, log};
 
-const MAX_QUEUE: usize = AUDIO_RATE as usize * 2 * 60 / 1000; // 60 ms
+const CUSHION: usize = AUDIO_RATE as usize * 2 * 20 / 1000; // 20 ms
 
 /// The phone's audio on its way into the mic.
 struct Feed {
     phone: TcpStream, // non-blocking
     queue: Vec<u8>,
+    playing: bool, // false until the cushion has filled
     received: bool,
     open: bool,
 }
@@ -59,7 +60,7 @@ impl Mic {
         if phone.set_nonblocking(true).is_err() {
             return false;
         }
-        *FEED.lock().unwrap() = Some(Feed { phone, queue: Vec::new(), received: false, open: true });
+        *FEED.lock().unwrap() = Some(Feed { phone, queue: Vec::new(), playing: false, received: false, open: true });
         let mut started = Some(started);
         loop {
             let (received, open) = FEED.lock().unwrap().as_ref().map_or((false, false), |f| (f.received, f.open));
@@ -94,11 +95,14 @@ fn fill(out: &mut [u8]) {
             Err(_) => feed.open = false,
         }
     }
-    if feed.queue.len() > out.len() + MAX_QUEUE {
+    if feed.queue.len() > out.len() + 3 * CUSHION {
         // keep the delay bounded, dropping whole samples only
-        feed.queue.drain(..(feed.queue.len() - out.len()) & !1);
+        feed.queue.drain(..(feed.queue.len() - out.len() - CUSHION) & !1);
     }
-    if feed.queue.len() >= out.len() {
+    // after running dry, play again once the cushion is back
+    let needed = if feed.playing { out.len() } else { out.len() + CUSHION };
+    feed.playing = feed.queue.len() >= needed;
+    if feed.playing {
         out.copy_from_slice(&feed.queue[..out.len()]);
         feed.queue.drain(..out.len());
     }

@@ -1,6 +1,6 @@
 #!/bin/sh
-# Sets up the SpareEye webcam (a v4l2loopback device; asks for sudo), turns on start at login and
-# starts SpareEye.
+# Sets up the SpareEye webcam (a v4l2loopback device; asks for sudo), adds SpareEye to the app menu,
+# turns on start at login and starts it.
 set -e
 cd "$(dirname "$0")"
 sudo apt-get install -y v4l2loopback-dkms
@@ -11,6 +11,9 @@ sudo modprobe -r v4l2loopback
 sudo modprobe v4l2loopback
 udevadm settle
 if [ -x spareeye ]; then
+    mkdir -p ~/.local/share/applications
+    printf '[Desktop Entry]\nType=Application\nName=SpareEye\nIcon=camera-web\nExec="%s/spareeye"\n' "$PWD" \
+        > ~/.local/share/applications/spareeye.desktop
     ./spareeye --autostart on
     setsid ./spareeye >/dev/null 2>&1 &
 fi
