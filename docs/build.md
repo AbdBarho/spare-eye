@@ -3,7 +3,8 @@
 | Part | Source | Build | Output |
 |---|---|---|---|
 | Phone app | `android\` | `powershell android\build.ps1` | `android\SpareEye.apk` |
-| PC app | `pc\` | `pc\build.cmd` | `SpareEye\spareeye.exe`, `SpareEye\softcam.dll` |
+| PC app, Windows | `pc\` | `pc\build.cmd` | `SpareEye\spareeye.exe`, `SpareEye\softcam.dll` |
+| PC app, Linux | `pc/` | `pc/build.sh` | `SpareEye/spareeye` |
 
 Build output, the toolchain and the signing key are not in git.
 
@@ -33,6 +34,18 @@ It signs with `android\signing.keystore`, creating one if missing. An APK signed
 
 - `src\phone.rs`, `state.rs`, `control.rs`, `video.rs`, `audio.rs`, `ui.rs`, `window.rs`: shared by every OS. The phone protocol, shared state, the control, video and audio workers, the log, and the window and tray (egui via eframe, and tray-icon).
 - `src\windows\`: the Windows parts. `mod.rs` (processes, wake events, renaming, autostart, UI font), `webcam.rs` (softcam), `mic.rs` (WASAPI, VB-Cable).
+- `src/linux/`: the Linux parts. `mod.rs` (processes, wake events, autostart), `webcam.rs` (v4l2loopback), `mic.rs` (PipeWire).
+
+### Linux toolchain
+
+`pc/build.sh` uses `_buildtools/linux/`, with nothing installed globally; gcc and libclang must be present. `pc/build.sh test` runs any other cargo command.
+
+| Folder | Contents |
+|---|---|
+| `rustup/`, `cargo/` | Rust stable, by `rustup-init --no-modify-path` with `RUSTUP_HOME` and `CARGO_HOME` set to them |
+| `sysroot/` | `apt-get download libpipewire-0.3-dev libspa-0.2-dev pkgconf-bin libpkgconf7`, each unpacked with `dpkg -x`; `libpipewire-0.3.so` linked to the system's `libpipewire-0.3.so.0` |
+
+`adb` for `SpareEye/` comes from Google's [platform-tools](https://dl.google.com/android/repository/platform-tools-latest-linux.zip).
 
 ## softcam.dll
 

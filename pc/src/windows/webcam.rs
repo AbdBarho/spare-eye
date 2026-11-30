@@ -37,6 +37,12 @@ impl Camera {
         Ok(Camera { camera, black: vec![0; (width * height * 3) as usize], width, height })
     }
 
+    /// The colour of a frame's pixel, for the preview.
+    pub fn rgb(frame: &[u8], w: usize, _h: usize, x: usize, y: usize) -> [u8; 3] {
+        let i = (y * w + x) * 3;
+        [frame[i + 2], frame[i + 1], frame[i]]
+    }
+
     pub fn frame_bytes(&self) -> usize {
         self.black.len()
     }

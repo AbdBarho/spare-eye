@@ -10,6 +10,9 @@
 /SpareEye/*.dll
 /SpareEye/*.apk
 /SpareEye/*.txt
+/SpareEye/spareeye
+/SpareEye/adb
+/SpareEye/ffmpeg
 
 # Signing key (build.ps1 creates one when missing)
 *.keystore

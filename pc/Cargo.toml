@@ -11,6 +11,11 @@ percent-encoding = "2"
 # ksni: the Linux tray speaks D-Bus itself instead of needing GTK
 tray-icon = { version = "0.27", default-features = false, features = ["ksni"] }
 
+[target.'cfg(target_os = "linux")'.dependencies]
+eframe = { version = "0.37", default-features = false, features = ["wayland", "x11"] }
+libc = "0.2"
+pipewire = { version = "0.10", features = ["v0_3_49"] }
+
 [target.'cfg(windows)'.dependencies]
 windows-core = "0.62"
 windows-registry = "0.100"

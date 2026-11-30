@@ -34,7 +34,7 @@ Shows a preview, the status (PC connection, camera, mic, battery) and the settin
 
 ## PC window
 
-Shows the preview as apps receive it, the status, the settings, **Start with Windows** and **Open log**. The camera streams while the window is open. Closing it or pressing Esc leaves SpareEye in the tray; starting `spareeye.exe` again reopens it.
+Shows the preview as apps receive it, the status, the settings, **Start with Windows** (Linux: **Start at login**) and **Open log**. The camera streams while the window is open. Closing it or pressing Esc leaves SpareEye in the tray; starting `spareeye.exe` again reopens it.
 
 | Tray icon | Meaning |
 |---|---|

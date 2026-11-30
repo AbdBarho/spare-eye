@@ -15,7 +15,7 @@ The phone can't be a native USB webcam or mic (no UVC gadget in its kernel, and 
 - The camera stays open while the PC stream or the app's preview uses it.
 - The charge limit writes `/sys/class/power_supply/battery/battery_charging_enabled` with root (the Xperia X Compact's path) and re-checks it, so the limit holds if something else changes it. Each write runs `su -c 'id -u && echo N > ...'`: no uid 0 means root was refused, and the switch is read back to confirm it changed. If the app is uninstalled while charging is paused, charging resumes after a reboot.
 
-## PC
+## PC on Windows
 
 - `spareeye.exe` runs `adb forward` for the three ports, starts the phone's service, and reconnects when the phone or app restarts.
 - The video connection opens only while an app has the webcam open or the window is open; the audio connection only while an app records from the mic (Windows reports each recording app as an audio session on VB-Cable's endpoint).
@@ -27,6 +27,14 @@ Command-line options:
 
 - `--apply-names <url-encoded name>` (elevated): sets the webcam's `FriendlyName` under `HKLM\SOFTWARE\Classes\CLSID\{860BB310-5D01-11D0-BD3B-00A0C911CE86}\Instance` and the name of VB-Cable's recording endpoint.
 - `--autostart on|off`: the Start with Windows entry (used by `install.cmd` and `uninstall.cmd`).
+
+## PC on Linux
+
+Differences from Windows:
+
+- The webcam is the v4l2loopback device `/dev/video42`. v4l2loopback's client-usage event says when an app starts or stops streaming from it, and its `sustain_framerate` repeats the last frame between streams.
+- The mic is a PipeWire source that exists while `spareeye` runs. PipeWire reports it streaming while an app records.
+- Changing the picture size waits until apps close the webcam.
 
 ## Protocol
 

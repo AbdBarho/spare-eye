@@ -3,13 +3,16 @@
 //! them from its window.
 //!
 //! `phone`, `state`, `control`, `video`, `audio`, `ui` and `window` are the same on every OS.
-//! `windows` holds what the OS supplies: the virtual webcam and mic, child processes, device names.
+//! `windows` and `linux` hold what the OS supplies: the virtual webcam and mic, child processes, device names.
 #![windows_subsystem = "windows"]
 
 mod audio;
 mod control;
 #[cfg(windows)]
 #[path = "windows/mod.rs"]
+mod os;
+#[cfg(target_os = "linux")]
+#[path = "linux/mod.rs"]
 mod os;
 mod phone;
 mod state;

@@ -17,7 +17,7 @@ use eframe::egui::{
 use tray_icon::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem};
 use tray_icon::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
 
-use crate::os::{self, Wake};
+use crate::os::{self, Wake, webcam::Camera};
 use crate::state::{self, State};
 use crate::ui::{self, PhoneSlider, Status};
 use crate::{control, log, video};
@@ -75,7 +75,7 @@ pub fn single_instance(show: bool) -> bool {
 
 /// The latest webcam frame, handed from the video worker to the window by swapping buffers.
 struct Handoff {
-    bgr: Vec<u8>,
+    frame: Vec<u8>,
     width: usize,
     height: usize,
     news: News,
@@ -87,14 +87,14 @@ enum News {
     Clear, // the stream ended: the preview goes blank
 }
 
-static PREVIEW: Mutex<Handoff> = Mutex::new(Handoff { bgr: Vec::new(), width: 0, height: 0, news: News::None });
+static PREVIEW: Mutex<Handoff> = Mutex::new(Handoff { frame: Vec::new(), width: 0, height: 0, news: News::None });
 
-/// Gives the window a webcam frame (bgr24, `width` × `height`), taking an earlier buffer in its
+/// Gives the window a webcam frame (`width` × `height`), taking an earlier buffer in its
 /// place. Called on the video worker's thread, which then reads the next frame into `frame`.
 pub fn show_frame(frame: &mut Vec<u8>, width: i32, height: i32) {
     let bytes = frame.len();
     let mut preview = PREVIEW.lock().unwrap();
-    mem::swap(&mut preview.bgr, frame);
+    mem::swap(&mut preview.frame, frame);
     (preview.width, preview.height, preview.news) = (width as usize, height as usize, News::Frame);
     drop(preview);
     frame.resize(bytes, 0);
@@ -110,8 +110,8 @@ pub fn clear_frame() {
 /// every frame.
 const PREVIEW_MAX: usize = 1280;
 
-/// A bgr24 frame as an image no larger than PREVIEW_MAX, shrunk by averaging blocks of pixels.
-fn preview_image(bgr: &[u8], w: usize, h: usize) -> ColorImage {
+/// A webcam frame as an image no larger than PREVIEW_MAX, shrunk by averaging blocks of pixels.
+fn preview_image(frame: &[u8], w: usize, h: usize) -> ColorImage {
     let step = w.max(h).div_ceil(PREVIEW_MAX).max(1);
     let (pw, ph) = (w / step, h / step);
     let n = (step * step) as u32;
@@ -120,14 +120,12 @@ fn preview_image(bgr: &[u8], w: usize, h: usize) -> ColorImage {
         for x in 0..pw {
             let mut sum = [0u32; 3];
             for dy in 0..step {
-                let row = ((y * step + dy) * w + x * step) * 3;
-                for &[b, g, r] in bgr[row..row + step * 3].as_chunks::<3>().0 {
-                    sum[0] += b as u32;
-                    sum[1] += g as u32;
-                    sum[2] += r as u32;
+                for dx in 0..step {
+                    let rgb = Camera::rgb(frame, w, h, x * step + dx, y * step + dy);
+                    (0..3).for_each(|i| sum[i] += rgb[i] as u32);
                 }
             }
-            pixels.push(Color32::from_rgb((sum[2] / n) as u8, (sum[1] / n) as u8, (sum[0] / n) as u8));
+            pixels.push(Color32::from_rgb((sum[0] / n) as u8, (sum[1] / n) as u8, (sum[2] / n) as u8));
         }
     }
     ColorImage::new([pw, ph], pixels)
@@ -288,7 +286,7 @@ struct App<'t> {
     zoom: PhoneSlider,
     focus: PhoneSlider,
     preview: Option<TextureHandle>,
-    bgr: Vec<u8>, // the frame shown, swapped with the video worker's
+    frame: Vec<u8>, // the frame shown, swapped with the video worker's
 }
 
 impl App<'_> {
@@ -482,10 +480,10 @@ impl App<'_> {
             News::None => {}
             News::Clear => self.preview = None,
             News::Frame => {
-                mem::swap(&mut handoff.bgr, &mut self.bgr);
+                mem::swap(&mut handoff.frame, &mut self.frame);
                 let (w, h) = (handoff.width, handoff.height);
                 drop(handoff);
-                let image = preview_image(&self.bgr, w, h);
+                let image = preview_image(&self.frame, w, h);
                 match &mut self.preview {
                     Some(texture) => texture.set(image, TextureOptions::LINEAR),
                     None => self.preview = Some(ctx.load_texture("preview", image, TextureOptions::LINEAR)),
@@ -577,7 +575,7 @@ fn open_window(tray: &Tray) {
             let state = state::get();
             let status = Status::of(&state);
             let (zoom, focus) = Default::default();
-            Ok(Box::new(App { tray, state, status, zoom, focus, preview: None, bgr: Vec::new() }))
+            Ok(Box::new(App { tray, state, status, zoom, focus, preview: None, frame: Vec::new() }))
         }),
     );
     *CONTEXT.lock().unwrap() = None;

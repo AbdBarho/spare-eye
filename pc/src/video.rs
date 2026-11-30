@@ -208,7 +208,7 @@ mod tests {
     fn rotates_and_mirrors_in_one_filter() {
         let s = Settings { rotate: 90, mirror: true, width: 1280, height: 720, ..Settings::default() };
         let args = ffmpeg_args(&s);
-        assert!(args.contains(&"transpose=cclock_flip,scale=720:1280,format=bgr24".to_string()));
+        assert!(args.contains(&format!("transpose=cclock_flip,scale=720:1280,format={}", Camera::PIXEL_FORMAT)));
         let threads = |s: &Settings| ffmpeg_args(s)[11].clone();
         assert_eq!(threads(&s), "1");
         assert_eq!(threads(&Settings { width: 3840, height: 2160, ..s }), "2");

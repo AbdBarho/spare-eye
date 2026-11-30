@@ -168,6 +168,7 @@ pub fn url_decode(v: &str) -> String {
     percent_decode_str(v).decode_utf8_lossy().into_owned()
 }
 
+#[cfg_attr(not(windows), allow(dead_code))]
 pub fn url_encode(v: &str) -> String {
     utf8_percent_encode(v, NON_ALPHANUMERIC).to_string()
 }
