@@ -25,7 +25,7 @@ The webcam is a v4l2loopback device: its module options affect other apps that u
 
 ## Use
 
-Keep the phone plugged in by USB; it can stay locked. In any app, choose **`<phone name>` Camera** and **`<phone name>` Mic**. The phone name is its Bluetooth name; when it changes, SpareEye asks for admin rights once to rename both devices, and apps need a restart to show the new name. On Linux the names are always **SpareEye Camera** and **SpareEye Mic**.
+Keep the phone plugged in by USB; it can stay locked. In any app, choose **`<phone name>` Camera** and **`<phone name>` Mic**. The phone name is its Bluetooth name; when it changes, SpareEye asks for admin rights once to rename both devices, and apps need a restart to show the new name. On Linux it asks for the webcam only, and not while an app uses the webcam (then the name changes after a reboot).
 
 SpareEye stays in the tray. Click the tray icon to open the window with the preview and all settings. See [docs/settings.md](docs/settings.md).
 

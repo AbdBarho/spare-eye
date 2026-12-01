@@ -37,10 +37,15 @@ impl Camera {
         Ok(Camera { camera, black: vec![0; (width * height * 3) as usize], width, height })
     }
 
-    /// The colour of a frame's pixel, for the preview.
-    pub fn rgb(frame: &[u8], w: usize, _h: usize, x: usize, y: usize) -> [u8; 3] {
-        let i = (y * w + x) * 3;
-        [frame[i + 2], frame[i + 1], frame[i]]
+    /// The average colour of a frame's `step`² pixels from (x, y), for the preview.
+    pub fn rgb(frame: &[u8], w: usize, _h: usize, x: usize, y: usize, step: usize) -> [u8; 3] {
+        let mut sum = [0; 3];
+        for y in y..y + step {
+            for bgr in frame[(y * w + x) * 3..][..step * 3].as_chunks::<3>().0 {
+                (0..3).for_each(|i| sum[i] += bgr[2 - i] as u32);
+            }
+        }
+        sum.map(|s| (s / (step * step) as u32) as u8)
     }
 
     pub fn frame_bytes(&self) -> usize {

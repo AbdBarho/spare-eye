@@ -4,7 +4,9 @@
 set -e
 cd "$(dirname "$0")"
 sudo apt-get install -y v4l2loopback-dkms
-echo 'options v4l2loopback video_nr=42 exclusive_caps=1 card_label="SpareEye Camera"' | sudo tee /etc/modprobe.d/spareeye.conf
+conf=/etc/modprobe.d/spareeye.conf
+label=$(sed -n 's/.*card_label="\([^"]*\)".*/\1/p' $conf 2>/dev/null || true) # SpareEye names it after the phone
+echo "options v4l2loopback video_nr=42 exclusive_caps=1 card_label=\"${label:-SpareEye Camera}\"" | sudo tee $conf
 echo v4l2loopback | sudo tee /etc/modules-load.d/spareeye.conf
 pkill -x spareeye || true
 sudo modprobe -r v4l2loopback

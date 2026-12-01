@@ -3,7 +3,7 @@
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::{LazyLock, Mutex, OnceLock};
+use std::sync::{Arc, LazyLock, Mutex, OnceLock};
 use std::time::Duration;
 
 use crate::os::Wake;
@@ -15,19 +15,21 @@ pub struct State {
     pub connected: bool,
     pub phone: Settings, // last settings received from the phone (last known shape when disconnected)
     pub mic_in_use: bool, // some app on the PC is recording from the mic
+    pub window_visible: bool, // it shows the camera's picture and the mic's level
+    pub webcam_paused: bool, // closed unless an app uses it, to be renamed
     pub cam_streaming: bool,
     pub mic_streaming: bool,
     pub webcam_error: String, // problems on the PC side, shown after "Error: "
     pub mic_error: String,
 }
 
-static STATE: LazyLock<Mutex<State>> = LazyLock::new(Mutex::default);
+static STATE: LazyLock<Mutex<Arc<State>>> = LazyLock::new(Mutex::default);
 
 // Set on every change of the state; each worker waits on its own.
 pub static VIDEO_WAKE: LazyLock<Wake> = LazyLock::new(Wake::new);
 pub static AUDIO_WAKE: LazyLock<Wake> = LazyLock::new(Wake::new);
 
-pub fn get() -> State {
+pub fn get() -> Arc<State> {
     STATE.lock().unwrap().clone()
 }
 
@@ -35,9 +37,13 @@ pub fn get() -> State {
 pub fn update<R>(change: impl FnOnce(&mut State) -> R) -> R {
     let (result, changed) = {
         let mut state = STATE.lock().unwrap();
-        let before = state.clone();
-        let result = change(&mut state);
-        (result, *state != before)
+        let mut new = State::clone(&state);
+        let result = change(&mut new);
+        let changed = new != **state;
+        if changed {
+            *state = Arc::new(new);
+        }
+        (result, changed)
     };
     if changed {
         VIDEO_WAKE.set();

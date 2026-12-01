@@ -5,7 +5,6 @@
 use std::io::{self, BufRead, BufReader, Read};
 use std::net::Shutdown;
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::Instant;
 
@@ -61,19 +60,6 @@ enum Session {
     Ended,
     Failed,
     Reshape,
-}
-
-static PREVIEW: AtomicBool = AtomicBool::new(false);
-
-/// Whether the window shows the preview, so the camera streams even if no app uses the webcam.
-pub fn want_preview(on: bool) {
-    if PREVIEW.swap(on, Ordering::Relaxed) != on {
-        VIDEO_WAKE.set();
-    }
-}
-
-fn preview_wanted() -> bool {
-    PREVIEW.load(Ordering::Relaxed)
 }
 
 /// Streams the phone's video into the webcam and the preview until neither is wanted or the phone
@@ -133,11 +119,11 @@ fn session(cam: &Camera, frame: &mut Vec<u8>) -> Session {
         if in_use {
             cam.send(frame);
         }
-        let preview = preview_wanted();
-        if preview {
+        let s = state::get();
+        if s.window_visible {
             window::show_frame(frame, cam.width, cam.height);
         }
-        if !in_use && !preview {
+        if !in_use && (!s.window_visible || s.webcam_paused) {
             break;
         }
     }
@@ -159,6 +145,11 @@ pub fn worker() {
     let mut failures = 0;
     loop {
         let s = state::get();
+        if s.webcam_paused {
+            cam = None;
+            VIDEO_WAKE.wait(None);
+            continue;
+        }
         let want = s.connected && s.phone.cam_on && s.phone.cam_error.is_empty();
         // The webcam's shape follows the phone's resolution and rotation.
         let (width, height) = (s.phone.out_width(), s.phone.out_height());
@@ -181,7 +172,7 @@ pub fn worker() {
             }
         }
         let cam = cam.as_ref().expect("the webcam was just made");
-        if !want || !(cam.in_use() || preview_wanted()) {
+        if !want || !(cam.in_use() || s.window_visible) {
             cam.wait_for_use(&VIDEO_WAKE); // until an app opens the webcam or the state changes
             failures = 0;
             continue;

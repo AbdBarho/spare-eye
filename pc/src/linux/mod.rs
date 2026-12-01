@@ -1,15 +1,17 @@
-//! Linux: wake events, child processes, autostart and the small system calls.
+//! Linux: wake events, child processes, device naming, autostart and the small system calls.
 
 pub mod mic;
 pub mod webcam;
 
 use std::fs::{self, File};
-use std::io;
+use std::io::{self, BufRead, BufReader};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command};
+use std::process::{Child, Command, Stdio};
 use std::time::Duration;
+
+use crate::{control, log, phone, state};
 
 pub fn error_box(text: &str) {
     eprintln!("SpareEye: {text}");
@@ -22,13 +24,27 @@ pub fn open_file(path: &Path) {
 
 pub fn allow_foreground() {}
 
+/// Wayland lets no app bring its own window to the front, but a new window opens there.
+pub fn can_raise_window() -> bool {
+    std::env::var_os("WAYLAND_DISPLAY").is_none()
+}
+
 /// The tray needs no message loop here, so this only waits.
 pub fn wait_handling_messages(wake: &Wake) {
     wake.wait(None);
 }
 
-pub fn ui_font() -> Option<Vec<u8>> {
-    None
+/// The window's font, fontconfig's system-ui, and its index in the file.
+pub fn ui_font() -> Option<(Vec<u8>, u32)> {
+    let found = Command::new("fc-match").args(["-f", "%{index} %{file}", "system-ui"]).output().ok()?;
+    let found = String::from_utf8(found.stdout).ok()?;
+    let (index, file) = found.split_once(' ')?;
+    let extension = Path::new(file).extension()?.to_str()?;
+    if !["ttf", "otf", "ttc", "otc"].contains(&extension) {
+        return None;
+    }
+    // the upper bits are fontconfig's number of a variable font's style
+    Some((fs::read(file).ok()?, index.parse::<u32>().ok()? & 0xFFFF))
 }
 
 // ------------------------------------------------------------------ wake
@@ -77,9 +93,10 @@ pub fn spawn(command: &mut Command) -> io::Result<Child> {
     unsafe { command.pre_exec(die_with_parent) }.spawn()
 }
 
-/// A pipe: its reading and writing ends. `size` is left to the kernel, which caps it below a frame anyway.
-pub fn pipe(_size: usize) -> io::Result<(File, File)> {
+/// A pipe that holds `size` bytes, at most the kernel's usual limit of 1 MiB: its reading and writing ends.
+pub fn pipe(size: usize) -> io::Result<(File, File)> {
     let (read, write) = io::pipe()?;
+    unsafe { libc::fcntl(write.as_raw_fd(), libc::F_SETPIPE_SZ, size.min(1 << 20) as libc::c_int) };
     Ok((OwnedFd::from(read).into(), OwnedFd::from(write).into()))
 }
 
@@ -112,14 +129,57 @@ pub fn set_autostart(on: bool, option: &str) {
 
 // ------------------------------------------------------------------ device names
 
-// The names are fixed: "SpareEye Camera" (set by install.sh) and "SpareEye Mic".
+// The webcam is "<phone name> Camera" and the mic "<phone name> Mic". The mic is this app's own. The
+// webcam's name needs root, so this app starts itself with pkexec ("--apply-names <url-encoded name>").
 
-pub fn device_names_match(_phone_name: &str) -> bool {
-    true
+fn mic_name(phone_name: &str) -> String {
+    format!("{} Mic", phone_name.replace('\0', ""))
 }
 
-pub fn rename_devices(_phone_name: &str) {}
+/// True if the webcam and mic already carry the phone's name.
+pub fn device_names_match(phone_name: &str) -> bool {
+    webcam::named(phone_name) && mic::name() == mic_name(phone_name)
+}
 
-pub fn apply_names(_phone_name: &str) -> i32 {
-    0
+/// Gives the webcam and mic the phone's name, asking for admin rights when the webcam's differs.
+pub fn rename_devices(phone_name: &str) {
+    mic::set_name(mic_name(phone_name));
+    if webcam::named(phone_name) {
+        return;
+    }
+    log!("naming the webcam after the phone (admin prompt)");
+    let outcome = match run_apply_names(phone_name) {
+        Ok(Some(0)) => "ok".into(),
+        Ok(Some(webcam::IN_USE)) => "an app has the webcam open, it changes after a reboot".into(),
+        Ok(Some(126 | 127)) => "not changed (admin prompt declined)".into(),
+        Ok(code) => format!("FAILED ({code:?})"),
+        Err(e) => format!("FAILED ({e})"),
+    };
+    log!("webcam name: {outcome}");
+}
+
+fn run_apply_names(phone_name: &str) -> io::Result<Option<i32>> {
+    let mut child = Command::new("pkexec")
+        .arg(std::env::current_exe()?)
+        .args([control::APPLY_NAMES, &phone::url_encode(phone_name)])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .spawn()?;
+    // the prompt is answered: let go of the webcam
+    let mut line = String::new();
+    if let Some(out) = child.stdout.take() {
+        let _ = BufReader::new(out).read_line(&mut line);
+    }
+    state::update(|s| s.webcam_paused = line.trim() == READY);
+    let status = child.wait();
+    state::update(|s| s.webcam_paused = false);
+    Ok(status?.code())
+}
+
+const READY: &str = "ready";
+
+/// The root "--apply-names" run. Returns 0 on success.
+pub fn apply_names(phone_name: &str) -> i32 {
+    println!("{READY}");
+    webcam::write_name(&webcam::label(phone_name))
 }

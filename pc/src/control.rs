@@ -41,6 +41,9 @@ pub fn send(command: &str) {
     }
 }
 
+/// The option that names the devices with admin rights, from `os::rename_devices`.
+pub const APPLY_NAMES: &str = "--apply-names";
+
 /// Names the webcam and mic after the phone, when they are not already. Asks at most once per name
 /// while running.
 fn name_devices(phone_name: String) {

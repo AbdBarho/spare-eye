@@ -28,7 +28,7 @@ fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if let [option, value] = &args[..] {
         match option.as_str() {
-            "--apply-names" => std::process::exit(os::apply_names(&phone::url_decode(value))),
+            control::APPLY_NAMES => std::process::exit(os::apply_names(&phone::url_decode(value))),
             "--autostart" => return window::set_autostart(value == "on"),
             _ => {}
         }

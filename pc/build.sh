@@ -10,4 +10,4 @@ export PKG_CONFIG_PATH="$LD_LIBRARY_PATH/pkgconfig" PKG_CONFIG_SYSROOT_DIR="$too
 export BINDGEN_EXTRA_CLANG_ARGS="-I$(gcc -print-file-name=include)"
 if [ $# -gt 0 ]; then exec cargo "$@"; fi
 cargo build --release
-cp target/release/spareeye ../SpareEye/
+cp --remove-destination target/release/spareeye ../SpareEye/

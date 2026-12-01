@@ -22,7 +22,7 @@ Locked values are set once the camera settles after starting (at most 2 s) and h
 
 ## Microphone
 
-On/off and mode: Standard, Raw (less processing) or Camcorder.
+On/off and mode: Standard, Raw (less processing) or Camcorder. The PC window shows the mic's level.
 
 ## Battery
 
@@ -34,7 +34,7 @@ Shows a preview, the status (PC connection, camera, mic, battery) and the settin
 
 ## PC window
 
-Shows the preview as apps receive it, the status, the settings, **Start with Windows** (Linux: **Start at login**) and **Open log**. The camera streams while the window is open. Closing it or pressing Esc leaves SpareEye in the tray; starting `spareeye.exe` again reopens it.
+Shows the preview as apps receive it, the status, the settings, **Start with Windows** (Linux: **Start at login**) and **Open log**. The camera streams and the mic is on while the window is open. Closing it or pressing Esc leaves SpareEye in the tray; starting `spareeye.exe` again reopens it.
 
 | Tray icon | Meaning |
 |---|---|

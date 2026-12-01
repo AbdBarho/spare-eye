@@ -7,6 +7,7 @@ use std::io::Write;
 use std::net::{Ipv4Addr, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
+use std::time::Duration;
 use std::{fmt, mem, thread};
 
 use eframe::egui::{
@@ -20,7 +21,7 @@ use tray_icon::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIc
 use crate::os::{self, Wake, webcam::Camera};
 use crate::state::{self, State};
 use crate::ui::{self, PhoneSlider, Status};
-use crate::{control, log, video};
+use crate::{audio, control, log};
 
 // What the tray, other threads and later copies of SpareEye ask for. They set a flag, then wake
 // the window if it is open, else the tray's wait in `run`.
@@ -34,6 +35,13 @@ pub fn state_changed() {
     WAKE.set();
     if let Some(ctx) = &*CONTEXT.lock().unwrap() {
         ctx.request_repaint();
+    }
+}
+
+/// Draws the window once; a request without a delay draws it twice.
+fn redraw() {
+    if let Some(ctx) = &*CONTEXT.lock().unwrap() {
+        ctx.request_repaint_after(Duration::from_nanos(1));
     }
 }
 
@@ -98,7 +106,7 @@ pub fn show_frame(frame: &mut Vec<u8>, width: i32, height: i32) {
     (preview.width, preview.height, preview.news) = (width as usize, height as usize, News::Frame);
     drop(preview);
     frame.resize(bytes, 0);
-    state_changed();
+    redraw();
 }
 
 pub fn clear_frame() {
@@ -114,18 +122,11 @@ const PREVIEW_MAX: usize = 1280;
 fn preview_image(frame: &[u8], w: usize, h: usize) -> ColorImage {
     let step = w.max(h).div_ceil(PREVIEW_MAX).max(1);
     let (pw, ph) = (w / step, h / step);
-    let n = (step * step) as u32;
     let mut pixels = Vec::with_capacity(pw * ph);
     for y in 0..ph {
         for x in 0..pw {
-            let mut sum = [0u32; 3];
-            for dy in 0..step {
-                for dx in 0..step {
-                    let rgb = Camera::rgb(frame, w, h, x * step + dx, y * step + dy);
-                    (0..3).for_each(|i| sum[i] += rgb[i] as u32);
-                }
-            }
-            pixels.push(Color32::from_rgb((sum[0] / n) as u8, (sum[1] / n) as u8, (sum[2] / n) as u8));
+            let [r, g, b] = Camera::rgb(frame, w, h, x * step, y * step, step);
+            pixels.push(Color32::from_rgb(r, g, b));
         }
     }
     ColorImage::new([pw, ph], pixels)
@@ -201,6 +202,22 @@ fn heading(ui: &mut Ui, title: &str, switch: Option<(&str, bool)>) {
 
 fn note(ui: &mut Ui, text: &str) {
     ui.label(RichText::new(text).small().weak());
+}
+
+/// The mic's level (0-1) as a bar.
+fn meter(ui: &mut Ui, level: f32) {
+    let (rect, response) =
+        ui.allocate_exact_size(vec2(ui.available_width(), ui.spacing().interact_size.y), Sense::hover());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Meter, ui.is_enabled(), "Microphone level"));
+    let bar = rect.shrink2(vec2(0.0, (rect.height() - 8.0) / 2.0));
+    ui.painter().rect_filled(bar, 4.0, ui.visuals().widgets.inactive.bg_fill);
+    let color = match level {
+        0.95.. => Color32::from_rgb(0xE5, 0x39, 0x35),
+        0.8.. => Color32::from_rgb(0xF9, 0xA8, 0x25),
+        _ => Color32::from_rgb(0x43, 0xA0, 0x47),
+    };
+    let filled = bar.with_max_x(bar.left() + bar.width() * level);
+    ui.painter().with_clip_rect(filled.intersect(ui.clip_rect())).rect_filled(bar, 4.0, color);
 }
 
 fn grid(id: &str) -> egui::Grid {
@@ -279,18 +296,23 @@ const ICON: u32 = ui::ICON_SIZE as u32;
 
 // ------------------------------------------------------------------ the window
 
+const METER_EVERY: Duration = Duration::from_millis(50);
+
 struct App<'t> {
     tray: &'t Tray,
-    state: State,
+    state: Arc<State>,
     status: Status,
     zoom: PhoneSlider,
     focus: PhoneSlider,
     preview: Option<TextureHandle>,
+    autostart: bool,
+    level: f32,     // of the mic, falling slowly
     frame: Vec<u8>, // the frame shown, swapped with the video worker's
 }
 
 impl App<'_> {
-    fn settings(ui: &mut Ui, s: &State, status: &Status) {
+    fn settings(&mut self, ui: &mut Ui) {
+        let Self { state: s, status, autostart, level, .. } = self;
         let p = &s.phone;
         ui.add_enabled_ui(s.connected, |ui| {
             heading(ui, "Camera", Some(("camon", p.cam_on)));
@@ -347,6 +369,10 @@ impl App<'_> {
                     let modes = [("Standard", "standard"), ("Raw", "raw"), ("Camcorder", "camcorder")];
                     choices(ui, "micmode", p.mic_mode.as_str(), modes);
                     ui.end_row();
+
+                    ui.label("Level");
+                    meter(ui, *level);
+                    ui.end_row();
                 });
             });
 
@@ -374,9 +400,9 @@ impl App<'_> {
         ui.add_space(8.0);
         grid("app").show(ui, |ui| {
             ui.label(os::AUTOSTART_LABEL);
-            let on = os::autostart_enabled();
-            if switch(ui, on).clicked() {
-                set_autostart(!on);
+            if switch(ui, *autostart).clicked() {
+                set_autostart(!*autostart);
+                *autostart = os::autostart_enabled();
             }
             ui.end_row();
         });
@@ -498,14 +524,29 @@ impl eframe::App for App<'_> {
         if QUIT.load(Ordering::Relaxed) {
             ctx.send_viewport_cmd(ViewportCommand::Close);
         }
-        if SHOW.swap(false, Ordering::Relaxed) {
-            ctx.send_viewport_cmd(ViewportCommand::Minimized(false));
-            ctx.send_viewport_cmd(ViewportCommand::Focus);
+        let visible = !ctx.input(|i| i.viewport().minimized.unwrap_or(false));
+        if SHOW.load(Ordering::Relaxed) {
+            let front = visible && ctx.input(|i| i.viewport().focused.unwrap_or(false));
+            if front || os::can_raise_window() {
+                SHOW.store(false, Ordering::Relaxed);
+                ctx.send_viewport_cmd(ViewportCommand::Minimized(false));
+                ctx.send_viewport_cmd(ViewportCommand::Focus);
+            } else {
+                ctx.send_viewport_cmd(ViewportCommand::Close); // `run` opens it again
+            }
         }
-        self.state = state::get();
-        self.status = Status::of(&self.state);
-        self.tray.update(Status::of(&self.state));
-        video::want_preview(!ctx.input(|i| i.viewport().minimized.unwrap_or(false)));
+        state::update(|s| s.window_visible = visible);
+        let state = state::get();
+        if !Arc::ptr_eq(&state, &self.state) {
+            self.status = Status::of(&state);
+            self.tray.update(Status::of(&state));
+            self.state = state;
+        }
+        let fall = ctx.input(|i| i.unstable_dt).min(0.1); // per second
+        self.level = audio::take_level().max(self.level - fall);
+        if visible && audio::wanted(&self.state) {
+            ctx.request_repaint_after(METER_EVERY);
+        }
     }
 
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
@@ -516,7 +557,7 @@ impl eframe::App for App<'_> {
         }
         let side = Frame::side_top_panel(ui.style()).inner_margin(Margin::same(20));
         Panel::right("settings").resizable(false).exact_size(SIDE_WIDTH).frame(side).show(ui, |ui| {
-            ScrollArea::vertical().show(ui, |ui| Self::settings(ui, &self.state, &self.status));
+            ScrollArea::vertical().show(ui, |ui| self.settings(ui));
         });
         let central = Frame::central_panel(ui.style()).inner_margin(Margin::same(20));
         CentralPanel::default().frame(central).show(ui, |ui| {
@@ -531,9 +572,9 @@ impl eframe::App for App<'_> {
 
 /// The OS's UI font, and sizes and spacing for a settings window.
 fn style(ctx: &egui::Context) {
-    if let Some(font) = os::ui_font() {
+    if let Some((font, index)) = os::ui_font() {
         let mut fonts = egui::FontDefinitions::default();
-        fonts.font_data.insert("os".into(), Arc::new(egui::FontData::from_owned(font)));
+        fonts.font_data.insert("os".into(), Arc::new(egui::FontData { index, ..egui::FontData::from_owned(font) }));
         fonts.families.entry(FontFamily::Proportional).or_default().insert(0, "os".into());
         ctx.set_fonts(fonts);
     }
@@ -572,14 +613,27 @@ fn open_window(tray: &Tray) {
         Box::new(|cc| {
             style(&cc.egui_ctx);
             *CONTEXT.lock().unwrap() = Some(cc.egui_ctx.clone());
-            let state = state::get();
-            let status = Status::of(&state);
-            let (zoom, focus) = Default::default();
-            Ok(Box::new(App { tray, state, status, zoom, focus, preview: None, frame: Vec::new() }))
+            Ok(Box::new(App {
+                tray,
+                state: Arc::default(), // `logic` takes the current one
+                status: Status::default(),
+                zoom: PhoneSlider::default(),
+                focus: PhoneSlider::default(),
+                preview: None,
+                autostart: os::autostart_enabled(),
+                level: 0.0,
+                frame: Vec::new(),
+            }))
         }),
     );
     *CONTEXT.lock().unwrap() = None;
-    video::want_preview(false);
+    // the streams go on while `run` opens the window again
+    let reopens = opened.is_ok() && SHOW.load(Ordering::Relaxed) && !QUIT.load(Ordering::Relaxed);
+    state::update(|s| s.window_visible = reopens);
+    if !reopens {
+        let mut preview = PREVIEW.lock().unwrap();
+        (preview.frame, preview.news) = (Vec::new(), News::None);
+    }
     if let Err(e) = opened {
         log!("ERROR: cannot open the window: {e}");
         os::error_box(&format!("SpareEye cannot open its window: {e}"));

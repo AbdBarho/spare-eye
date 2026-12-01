@@ -1,21 +1,28 @@
 //! Linux: the webcam is a v4l2loopback device, set up by install.sh.
 
 use std::cell::Cell;
-use std::fs::{File, OpenOptions};
+use std::fs::{self, File, OpenOptions};
 use std::io::{Error, Write};
 use std::os::fd::AsRawFd;
 use std::os::unix::fs::OpenOptionsExt;
+use std::process::Command;
+use std::thread;
+use std::time::Duration;
 
 use super::Wake;
 use crate::log;
 
 const DEVICE: &str = "/dev/video42"; // as in install.sh
+const DEVICE_NR: i32 = 42;
+const NAME_FILE: &str = "/sys/class/video4linux/video42/name";
+const MODULE_OPTIONS: &str = "/etc/modprobe.d/spareeye.conf"; // as in install.sh
+const CONTROL: &str = "/dev/v4l2loopback";
 
 // From linux/videodev2.h and v4l2loopback.c
-const VIDIOC_S_FMT: libc::c_ulong = 0xC0D0_5605;
-const VIDIOC_S_CTRL: libc::c_ulong = 0xC008_561C;
-const VIDIOC_DQEVENT: libc::c_ulong = 0x8088_5659;
-const VIDIOC_SUBSCRIBE_EVENT: libc::c_ulong = 0x4020_565A;
+const VIDIOC_S_FMT: libc::c_ulong = libc::_IOWR::<Format>(b'V' as u32, 5);
+const VIDIOC_S_CTRL: libc::c_ulong = libc::_IOWR::<[u32; 2]>(b'V' as u32, 28);
+const VIDIOC_DQEVENT: libc::c_ulong = libc::_IOR::<Event>(b'V' as u32, 89);
+const VIDIOC_SUBSCRIBE_EVENT: libc::c_ulong = libc::_IOW::<[u32; 8]>(b'V' as u32, 90);
 const BUF_TYPE_VIDEO_OUTPUT: u32 = 2;
 const FIELD_NONE: u32 = 1;
 const COLORSPACE_SMPTE170M: u32 = 1;
@@ -100,16 +107,15 @@ impl Camera {
     }
 
     fn ioctl<T>(&self, request: libc::c_ulong, arg: &mut T) -> Result<(), Error> {
-        match unsafe { libc::ioctl(self.device.as_raw_fd(), request, arg as *mut T) } {
-            0 => Ok(()),
-            _ => Err(Error::last_os_error()),
-        }
+        ioctl(&self.device, request, arg as *mut T as libc::c_ulong)
     }
 
-    /// The colour of a frame's pixel (BT.601), for the preview.
-    pub fn rgb(frame: &[u8], w: usize, h: usize, x: usize, y: usize) -> [u8; 3] {
-        let chroma = w * h + y / 2 * (w / 2) + x / 2;
-        let luma = 298 * (frame[y * w + x] as i32 - 16);
+    /// The average colour of a frame's `step`² pixels from (x, y), for the preview (BT.601).
+    pub fn rgb(frame: &[u8], w: usize, h: usize, x: usize, y: usize, step: usize) -> [u8; 3] {
+        let row = |y: usize| frame[y * w + x..][..step].iter().map(|&luma| luma as u32).sum::<u32>();
+        let luma = (y..y + step).map(row).sum::<u32>() / (step * step) as u32;
+        let luma = 298 * (luma as i32 - 16);
+        let chroma = w * h + (y + step / 2) / 2 * (w / 2) + (x + step / 2) / 2;
         let (u, v) = (frame[chroma] as i32 - 128, frame[chroma + w * h / 4] as i32 - 128);
         let channel = |sum: i32| ((luma + sum + 128) >> 8).clamp(0, 255) as u8;
         [channel(409 * v), channel(-100 * u - 208 * v), channel(516 * u)]
@@ -152,15 +158,140 @@ impl Camera {
     }
 }
 
+fn ioctl(device: &File, request: libc::c_ulong, arg: libc::c_ulong) -> Result<(), Error> {
+    match unsafe { libc::ioctl(device.as_raw_fd(), request, arg) } {
+        -1 => Err(Error::last_os_error()),
+        _ => Ok(()),
+    }
+}
+
+// ------------------------------------------------------------------ the webcam's name
+
+/// write_name's result when an app has the webcam open.
+pub const IN_USE: i32 = 2;
+
+// From v4l2loopback.h
+const CTL_ADD: libc::c_ulong = libc::_IOW::<Config>(b'~' as u32, 1);
+const CTL_REMOVE: libc::c_ulong = libc::_IOW::<u32>(b'~' as u32, 2);
+const CTL_QUERY: libc::c_ulong = libc::_IOWR::<Config>(b'~' as u32, 3);
+const LABEL_BYTES: usize = 31;
+
+/// v4l2_loopback_config.
+#[repr(C)]
+struct Config {
+    output_nr: i32,
+    capture_nr: i32,
+    label: [u8; LABEL_BYTES + 1],
+    _limits: [u32; 8],
+}
+
+const _: () = assert!(size_of::<Config>() == 72);
+
+pub fn read_name() -> String {
+    fs::read_to_string(NAME_FILE).unwrap_or_default().trim().into()
+}
+
+/// True if the webcam carries the phone's name, or is not set up and so has none to change.
+pub fn named(phone_name: &str) -> bool {
+    let name = read_name();
+    name.is_empty() || name == label(phone_name)
+}
+
+pub const SUFFIX: &str = " Camera";
+
+/// `name` without the characters that mean something in modprobe.d files, as root writes it to one.
+fn plain(name: &str) -> String {
+    let plain: String = name.chars().filter(|c| c.is_alphanumeric() || " -_.".contains(*c)).collect();
+    match plain.trim() {
+        "" => "SpareEye".into(),
+        name => name.into(),
+    }
+}
+
+/// The webcam's name for this phone, cut to what v4l2loopback holds.
+pub fn label(phone_name: &str) -> String {
+    let mut name = plain(phone_name);
+    name.truncate(name.floor_char_boundary(LABEL_BYTES - SUFFIX.len()));
+    format!("{}{SUFFIX}", name.trim_end())
+}
+
+/// Names the webcam, now and after reboots; needs root. Makes the device again, as its name is fixed.
+pub fn write_name(label: &str) -> i32 {
+    match rename(label) {
+        Ok(()) => 0,
+        Err(e) if e.raw_os_error() == Some(libc::EBUSY) => IN_USE,
+        Err(e) => {
+            eprintln!("{e}");
+            1
+        }
+    }
+}
+
+fn module_options(text: &str, label: &str) -> Option<String> {
+    const KEY: &str = "card_label=\"";
+    let (before, rest) = text.split_once(KEY)?;
+    let (_, after) = rest.split_once('"')?;
+    Some(format!("{before}{KEY}{label}\"{after}"))
+}
+
+fn rename(label: &str) -> Result<(), Error> {
+    let control = OpenOptions::new().read(true).write(true).open(CONTROL)?;
+    let mut config = Config { output_nr: DEVICE_NR, capture_nr: DEVICE_NR, label: [0; _], _limits: [0; _] };
+    ioctl(&control, CTL_QUERY, &raw mut config as libc::c_ulong)?;
+
+    let options = module_options(&fs::read_to_string(MODULE_OPTIONS)?, label);
+    fs::write(MODULE_OPTIONS, options.ok_or_else(|| Error::other("no card_label in the module options"))?)?;
+
+    // SpareEye is closing the webcam meanwhile
+    let mut tries = 30;
+    while let Err(e) = ioctl(&control, CTL_REMOVE, DEVICE_NR as libc::c_ulong) {
+        tries -= 1;
+        if e.raw_os_error() != Some(libc::EBUSY) || tries == 0 {
+            return Err(e);
+        }
+        thread::sleep(Duration::from_millis(100));
+    }
+    let mut named = Config { label: [0; _], ..config };
+    named.label[..label.len()].copy_from_slice(label.as_bytes());
+    let added = ioctl(&control, CTL_ADD, &raw const named as libc::c_ulong);
+    if added.is_err() {
+        ioctl(&control, CTL_ADD, &raw const config as libc::c_ulong)?;
+    }
+    let _ = Command::new("udevadm").arg("settle").status(); // until users may open it
+    added
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
+    fn names_cannot_leave_their_quotes() {
+        assert_eq!(plain("Xperia X Compact"), "Xperia X Compact");
+        assert_eq!(plain("a\"\ninstall x /bin/sh\\,$(b)\0"), "ainstall x binshb");
+        assert_eq!(plain(" \"\n"), "SpareEye");
+    }
+
+    #[test]
+    fn labels_fit() {
+        assert_eq!(label("Xperia X Compact"), "Xperia X Compact Camera");
+        assert_eq!(label("A phone with quite a long name"), "A phone with quite a lon Camera");
+        assert_eq!(label(&"é".repeat(30)).len(), 31);
+    }
+
+    #[test]
+    fn module_options_keep_the_rest() {
+        let text = "options v4l2loopback video_nr=42 card_label=\"SpareEye Camera\" x=1\n";
+        let named = "options v4l2loopback video_nr=42 card_label=\"X Camera\" x=1\n";
+        assert_eq!(module_options(text, "X Camera").as_deref(), Some(named));
+        assert_eq!(module_options("options v4l2loopback", "X"), None);
+    }
+
+    #[test]
     fn yuv_pixels_become_rgb() {
         // 4x2, left half red, right half white
         let frame = [81, 81, 235, 235, 81, 81, 235, 235, 90, 128, 240, 128];
-        assert_eq!(Camera::rgb(&frame, 4, 2, 1, 1), [255, 0, 0]);
-        assert_eq!(Camera::rgb(&frame, 4, 2, 2, 0), [255, 255, 255]);
+        assert_eq!(Camera::rgb(&frame, 4, 2, 1, 1, 1), [255, 0, 0]);
+        assert_eq!(Camera::rgb(&frame, 4, 2, 2, 0, 1), [255, 255, 255]);
     }
 }

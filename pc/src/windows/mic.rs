@@ -1,7 +1,6 @@
 //! Windows: the mic is VB-Cable. SpareEye plays the phone's audio into its playback end ("CABLE
 //! Input") through WASAPI; apps record from its recording end, which is named after the phone.
 
-use std::io::{ErrorKind, Read};
 use std::net::TcpStream;
 use std::os::windows::io::AsRawSocket;
 use std::path::Path;
@@ -267,7 +266,7 @@ impl Mic {
 }
 
 /// One thread: it wakes for phone data, for the device and for state changes.
-unsafe fn play(mut phone: TcpStream, wake: &Wake, started: impl FnOnce()) -> Result<bool> {
+unsafe fn play(phone: TcpStream, wake: &Wake, started: impl FnOnce()) -> Result<bool> {
     unsafe {
         let device = find_endpoint(eRender, &PKEY_Device_FriendlyName, CABLE_INPUT)
             .ok_or_else(|| Error::new(E_FAIL, "no such device"))?;
@@ -296,40 +295,24 @@ unsafe fn play(mut phone: TcpStream, wake: &Wake, started: impl FnOnce()) -> Res
         let period_frames = (period as u64 * AUDIO_RATE as u64 / 10_000_000) as u32;
         let target_bytes = AUDIO_RATE as usize * AUDIO_BUFFER_MS / 1000 * 2;
 
-        let mut queue: Vec<u8> = Vec::new(); // received PCM not yet played (a few KB)
+        let mut feed = audio::Feed::new(phone);
         let mut started = Some(started);
-        let mut open = true;
         // a device that stops mid-stream ends the stream like the phone would
         let _: Result<()> = (|| {
             client.SetEventHandle(device_event)?;
             client.Start()?;
-            while open && audio::mic_wanted() {
+            while feed.open && audio::mic_wanted() {
                 WaitForMultipleObjects(&[HANDLE(socket_event.0 as _), device_event, wake.handle()], false, INFINITE);
                 let _ = WSAResetEvent(socket_event);
-                let mut chunk = [0u8; 4096];
-                loop {
-                    match phone.read(&mut chunk) {
-                        Ok(0) => open = false,
-                        Ok(n) => {
-                            queue.extend_from_slice(&chunk[..n]);
-                            continue;
-                        }
-                        Err(e) if e.kind() == ErrorKind::WouldBlock => {}
-                        Err(_) => open = false,
-                    }
-                    break;
-                }
-
-                if queue.len() > target_bytes * 3 {
-                    // keep the delay bounded, dropping whole samples only
-                    queue.drain(..(queue.len() - target_bytes) & !1);
-                }
+                feed.receive();
+                feed.bound(target_bytes * 3, target_bytes);
                 let padding = client.GetCurrentPadding()?;
-                let frames = (buffer_frames - padding).min(queue.len() as u32 / 2);
+                let frames = (buffer_frames - padding).min(feed.queue.len() as u32 / 2);
                 if frames > 0 {
                     let bytes = frames as usize * 2;
-                    std::slice::from_raw_parts_mut(render.GetBuffer(frames)?, bytes).copy_from_slice(&queue[..bytes]);
-                    queue.drain(..bytes);
+                    std::slice::from_raw_parts_mut(render.GetBuffer(frames)?, bytes)
+                        .copy_from_slice(&feed.queue[..bytes]);
+                    feed.queue.drain(..bytes);
                     render.ReleaseBuffer(frames, 0)?;
                     if let Some(started) = started.take() {
                         started();

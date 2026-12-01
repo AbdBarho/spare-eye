@@ -34,7 +34,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows::core::{PCWSTR, w};
 use windows_registry::CURRENT_USER;
 
-use crate::{log, phone};
+use crate::{control, log, phone};
 
 /// A NUL-terminated UTF-16 copy of `s`, for PCWSTR arguments.
 pub fn wide(s: &str) -> Vec<u16> {
@@ -48,6 +48,10 @@ pub fn error_box(text: &str) {
 /// Lets the copy of SpareEye already running bring its window to the front.
 pub fn allow_foreground() {
     let _ = unsafe { AllowSetForegroundWindow(ASFW_ANY) };
+}
+
+pub fn can_raise_window() -> bool {
+    true
 }
 
 /// Waits until `wake` is set, handling this thread's window messages meanwhile: the tray icon's,
@@ -64,10 +68,10 @@ pub fn wait_handling_messages(wake: &Wake) {
     }
 }
 
-/// The window's font: Segoe UI, the Windows UI font.
-pub fn ui_font() -> Option<Vec<u8>> {
+/// The window's font, Segoe UI, and its index in the file.
+pub fn ui_font() -> Option<(Vec<u8>, u32)> {
     let windows = std::env::var_os("WINDIR")?;
-    std::fs::read(Path::new(&windows).join(r"Fonts\segoeui.ttf")).ok()
+    Some((std::fs::read(Path::new(&windows).join(r"Fonts\segoeui.ttf")).ok()?, 0))
 }
 
 pub fn open_file(path: &Path) {
@@ -195,7 +199,7 @@ pub fn device_names_match(phone_name: &str) -> bool {
 /// Gives the webcam and mic the phone's name, asking for admin rights. Logs the outcome.
 pub fn rename_devices(phone_name: &str) {
     let exe = wide(&std::env::current_exe().unwrap_or_default().to_string_lossy());
-    let args = wide(&format!("--apply-names {}", phone::url_encode(phone_name)));
+    let args = wide(&format!("{} {}", control::APPLY_NAMES, phone::url_encode(phone_name)));
     let mut run = SHELLEXECUTEINFOW {
         cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
         fMask: SEE_MASK_NOCLOSEPROCESS,
